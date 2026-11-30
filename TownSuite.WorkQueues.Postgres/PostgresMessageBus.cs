@@ -325,7 +325,7 @@ public class PostgresMessageBus : MessageBusBase
         """;
 
     /// <inheritdoc />
-    public override async Task<int> ReplayDeadLettered<T>(CancellationToken cancellationToken = default)
+    public override async Task<int> ReplayDeadLettered(string channel, CancellationToken cancellationToken = default)
     {
         await using var conn = new NpgsqlConnection(_options.ConnectionString);
         await conn.OpenAsync(cancellationToken);
@@ -333,12 +333,12 @@ public class PostgresMessageBus : MessageBusBase
             UPDATE {Table} SET {ReplaySet}
             WHERE channel = @channel AND failedat IS NOT NULL
             """, conn);
-        cmd.Parameters.AddWithValue("@channel", ChannelName<T>());
+        cmd.Parameters.AddWithValue("@channel", channel);
         return await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <inheritdoc />
-    public override async Task<bool> ReplayDeadLettered<T>(Guid messageId, CancellationToken cancellationToken = default)
+    public override async Task<bool> ReplayDeadLettered(string channel, Guid messageId, CancellationToken cancellationToken = default)
     {
         await using var conn = new NpgsqlConnection(_options.ConnectionString);
         await conn.OpenAsync(cancellationToken);
@@ -346,15 +346,14 @@ public class PostgresMessageBus : MessageBusBase
             UPDATE {Table} SET {ReplaySet}
             WHERE channel = @channel AND messageid = @messageid AND failedat IS NOT NULL
             """, conn);
-        cmd.Parameters.AddWithValue("@channel", ChannelName<T>());
+        cmd.Parameters.AddWithValue("@channel", channel);
         cmd.Parameters.AddWithValue("@messageid", messageId);
         return await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
     }
 
     /// <inheritdoc />
-    public override async Task<QueueStatistics> GetQueueStatistics<T>(CancellationToken cancellationToken = default)
+    public override async Task<QueueStatistics> GetQueueStatistics(string channel, CancellationToken cancellationToken = default)
     {
-        var channel = ChannelName<T>();
         await using var conn = new NpgsqlConnection(_options.ConnectionString);
         await conn.OpenAsync(cancellationToken);
         await using var cmd = new NpgsqlCommand($"""
@@ -386,7 +385,7 @@ public class PostgresMessageBus : MessageBusBase
     }
 
     /// <inheritdoc />
-    public override async Task<IReadOnlyList<DeadLetteredMessage<T>>> GetDeadLettered<T>(int skip = 0, int take = 100,
+    public override async Task<IReadOnlyList<DeadLetteredMessage>> GetDeadLettered(string channel, int skip = 0, int take = 100,
         CancellationToken cancellationToken = default)
     {
         await using var conn = new NpgsqlConnection(_options.ConnectionString);
@@ -398,15 +397,37 @@ public class PostgresMessageBus : MessageBusBase
             ORDER BY failedat DESC, id DESC
             OFFSET @skip LIMIT @take
             """, conn);
-        cmd.Parameters.AddWithValue("@channel", ChannelName<T>());
+        cmd.Parameters.AddWithValue("@channel", channel);
         cmd.Parameters.AddWithValue("@skip", Math.Max(0, skip));
         cmd.Parameters.AddWithValue("@take", Math.Max(0, take));
+        return await ReadDeadLetteredAsync(cmd, channel, cancellationToken);
+    }
 
-        var result = new List<DeadLetteredMessage<T>>();
+    /// <inheritdoc />
+    public override async Task<DeadLetteredMessage?> FindDeadLettered(string channel, Guid messageId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = new NpgsqlConnection(_options.ConnectionString);
+        await conn.OpenAsync(cancellationToken);
+        await using var cmd = new NpgsqlCommand($"""
+            SELECT messageid, payload, timecreatedutc, failedat, retrycount, lasterror, faultdispatchedat
+            FROM {Table}
+            WHERE channel = @channel AND messageid = @messageid AND failedat IS NOT NULL
+            LIMIT 1
+            """, conn);
+        cmd.Parameters.AddWithValue("@channel", channel);
+        cmd.Parameters.AddWithValue("@messageid", messageId);
+        return (await ReadDeadLetteredAsync(cmd, channel, cancellationToken)).FirstOrDefault();
+    }
+
+    private static async Task<List<DeadLetteredMessage>> ReadDeadLetteredAsync(NpgsqlCommand cmd, string channel,
+        CancellationToken cancellationToken)
+    {
+        var result = new List<DeadLetteredMessage>();
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            result.Add(FaultRegistry.ToDeadLettered<T>(
+            result.Add(FaultRegistry.ToDeadLettered(channel,
                 reader.GetGuid(0),
                 reader.GetString(1),
                 new DateTimeOffset(reader.GetDateTime(2), TimeSpan.Zero),
@@ -416,6 +437,38 @@ public class PostgresMessageBus : MessageBusBase
                 !reader.IsDBNull(6)));
         }
         return result;
+    }
+
+    /// <inheritdoc />
+    public override async Task<bool> DiscardDeadLettered(string channel, Guid messageId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = new NpgsqlConnection(_options.ConnectionString);
+        await conn.OpenAsync(cancellationToken);
+        await using var cmd = new NpgsqlCommand($"""
+            DELETE FROM {Table}
+            WHERE channel = @channel AND messageid = @messageid AND failedat IS NOT NULL
+            """, conn);
+        cmd.Parameters.AddWithValue("@channel", channel);
+        cmd.Parameters.AddWithValue("@messageid", messageId);
+        return await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
+    }
+
+    private protected override async Task<IReadOnlyList<string>> GetStoredChannelsAsync(CancellationToken cancellationToken)
+    {
+        await using var conn = new NpgsqlConnection(_options.ConnectionString);
+        await conn.OpenAsync(cancellationToken);
+        await using var cmd = new NpgsqlCommand($"""
+            SELECT channel FROM {Table} WHERE timeprocessedutc IS NULL AND failedat IS NULL
+            UNION
+            SELECT channel FROM {Table} WHERE failedat IS NOT NULL
+            """, conn);
+
+        var channels = new List<string>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+            channels.Add(reader.GetString(0));
+        return channels;
     }
 
     /// <inheritdoc />

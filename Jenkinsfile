@@ -57,6 +57,10 @@ pipeline {
                             --configuration Release \
                             --no-build \
                             --logger "nunit"
+                        dotnet test TownSuite.WorkQueues.Dashboard.Testing/TownSuite.WorkQueues.Dashboard.Testing.csproj \
+                            --configuration Release \
+                            --no-build \
+                            --logger "nunit"
                         '''
                     }
                     post {
@@ -112,6 +116,8 @@ pipeline {
                         dotnet pack TownSuite.WorkQueues.HealthChecks/TownSuite.WorkQueues.HealthChecks.csproj \
                             --configuration Release --no-build --output build
                         dotnet pack TownSuite.WorkQueues.Client/TownSuite.WorkQueues.Client.csproj \
+                            --configuration Release --no-build --output build
+                        dotnet pack TownSuite.WorkQueues.Dashboard/TownSuite.WorkQueues.Dashboard.csproj \
                             --configuration Release --no-build --output build
                         '''
                     }

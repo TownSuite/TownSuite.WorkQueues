@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<style nonce="{{nonce}}">
+  :root {
+    --bg: #f6f7f9; --panel: #fff; --text: #1c2430; --muted: #5d6b7c; --line: #dfe3e8;
+    --accent: #1f5fbf; --accent-text: #fff; --warn: #9a5b00; --warn-bg: #fff4dc;
+    --bad: #b3261e; --bad-bg: #fdecea; --ok: #1d6b3a; --row: #f0f4fa; --code: #f3f5f8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12161c; --panel: #1b212a; --text: #e6eaf0; --muted: #9aa7b6; --line: #2e3742;
+      --accent: #6ea8ff; --accent-text: #0b1220; --warn: #f0c060; --warn-bg: #3a2e12;
+      --bad: #ff8a80; --bad-bg: #3d1c1a; --ok: #7bd79a; --row: #232b36; --code: #151a21;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 14px 20px;
+    background: var(--panel); border-bottom: 1px solid var(--line); }
+  h1 { font-size: 18px; margin: 0; flex: 1 1 auto; }
+  h2 { font-size: 15px; margin: 0 0 10px; overflow-wrap: anywhere; }
+  main { padding: 20px; display: grid; gap: 20px; max-width: 1400px; margin: 0 auto; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; min-width: 0; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr.pick { cursor: pointer; }
+  tbody tr.pick:hover, tbody tr.selected { background: var(--row); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
+  .muted { color: var(--muted); }
+  .bad { color: var(--bad); font-weight: 600; }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 12px; margin-right: 4px;
+    background: var(--warn-bg); color: var(--warn); }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .bar .grow { flex: 1 1 auto; }
+  button, select, textarea { font: inherit; color: inherit; }
+  button { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button.danger { border-color: var(--bad); color: var(--bad); }
+  select { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 6px 8px; max-width: 100%; }
+  pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 10px; margin: 6px 0 14px;
+    overflow: auto; max-height: 340px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 14px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  .notice { padding: 10px 12px; border-radius: 6px; margin: 0; }
+  .notice.error { background: var(--bad-bg); color: var(--bad); }
+  .notice.done { color: var(--ok); }
+  .hidden { display: none; }
+  dialog { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text);
+    padding: 18px; width: min(480px, calc(100vw - 32px)); }
+  dialog::backdrop { background: rgba(0, 0, 0, .45); }
+  textarea { width: 100%; min-height: 84px; border: 1px solid var(--line); border-radius: 6px; padding: 8px;
+    background: var(--panel); }
+  label { display: block; margin: 10px 0 4px; font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{title}}</h1>
+  <label class="muted" for="tenant">Tenant</label>
+  <select id="tenant" aria-label="Tenant"></select>
+  <button id="refresh" type="button">Refresh</button>
+</header>
+<main>
+  <p id="message" class="notice hidden" role="status"></p>
+
+  <section>
+    <h2>Channels</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr>
+          <th>Channel</th><th class="num">Pending</th><th class="num">Oldest ready</th>
+          <th class="num">Dead letters</th><th class="num">Faults not delivered</th>
+        </tr></thead>
+        <tbody id="channels"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="dead-section" class="hidden">
+    <div class="bar">
+      <h2 class="grow" id="dead-title"></h2>
+      <button id="replay-all" type="button">Replay all</button>
+      <button id="discard-expired" type="button" class="danger">Discard expired</button>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr>
+          <th>Failed</th><th>Exception</th><th class="num">Attempts</th><th>Operation</th>
+          <th>Submitted by</th><th>Message id</th>
+        </tr></thead>
+        <tbody id="dead"></tbody>
+      </table>
+    </div>
+    <div class="bar">
+      <span class="grow muted" id="page-info"></span>
+      <button id="prev" type="button">Newer</button>
+      <button id="next" type="button">Older</button>
+    </div>
+  </section>
+
+  <section id="detail-section" class="hidden">
+    <div class="bar">
+      <h2 class="grow">Message <span class="mono" id="detail-id"></span></h2>
+      <button id="replay-one" type="button" class="primary">Replay</button>
+      <button id="discard-one" type="button" class="danger">Discard</button>
+    </div>
+    <dl id="detail-fields"></dl>
+    <strong>Error</strong>
+    <pre id="detail-error"></pre>
+    <strong>Payload</strong> <span class="muted" id="detail-view"></span>
+    <pre id="detail-payload"></pre>
+  </section>
+</main>
+
+<dialog id="reason-dialog">
+  <form method="dialog" id="reason-form">
+    <h2 id="reason-title"></h2>
+    <p class="muted" id="reason-text"></p>
+    <label for="reason">Reason</label>
+    <textarea id="reason" maxlength="500" required></textarea>
+    <div class="bar">
+      <span class="grow"></span>
+      <button type="button" id="reason-cancel">Cancel</button>
+      <button type="submit" class="danger" id="reason-ok">Discard</button>
+    </div>
+  </form>
+</dialog>
+
+<script nonce="{{nonce}}">
+(() => {
+  'use strict';
+  const base = location.pathname.replace(/\/+$/, '') + '/api';
+  const $ = id => document.getElementById(id);
+  const state = { tenant: null, channel: null, skip: 0, page: null, messageId: null };
+
+  const enc = encodeURIComponent;
+  const channelUrl = () => `${base}/tenants/${enc(state.tenant)}/channels/${enc(state.channel)}/dead-letters`;
+
+  async function call(url, body) {
+    const init = body === undefined
+      ? { headers: { Accept: 'application/json' } }
+      : { method: 'POST', body: JSON.stringify(body),
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json', '{{header}}': '1' } };
+    const response = await fetch(url, { ...init, credentials: 'same-origin' });
+    const text = await response.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+    if (!response.ok) {
+      const detail = data && (data.detail || data.title);
+      throw new Error(detail || (response.status === 403 ? 'You are not allowed to do that.' : `Request failed (${response.status}).`));
+    }
+    return data;
+  }
+
+  function notify(text, kind) {
+    const el = $('message');
+    el.textContent = text || '';
+    el.className = text ? `notice ${kind || 'done'}` : 'notice hidden';
+  }
+
+  // Runs an action and reports a failure instead of leaving the page silently stale.
+  async function run(action) {
+    try { await action(); }
+    catch (error) { notify(error.message, 'error'); }
+  }
+
+  function cell(row, text, className) {
+    const td = row.insertCell();
+    td.textContent = text === null || text === undefined || text === '' ? '—' : String(text);
+    if (className) td.className = className;
+    return td;
+  }
+
+  function age(seconds) {
+    if (seconds === null || seconds === undefined) return '—';
+    if (seconds < 90) return `${Math.round(seconds)} s`;
+    if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
+    if (seconds < 129600) return `${Math.round(seconds / 3600)} h`;
+    return `${Math.round(seconds / 86400)} d`;
+  }
+
+  const when = value => value ? new Date(value).toLocaleString() : '—';
+  const shortType = name => name ? name.split('.').pop() : null;
+  const show = (id, visible) => $(id).classList.toggle('hidden', !visible);
+
+  async function loadTenants() {
+    const tenants = await call(`${base}/tenants`);
+    const select = $('tenant');
+    select.replaceChildren(...tenants.map(t => new Option(t.tenant, t.tenant)));
+    if (!tenants.length) { notify('No queues are configured for this dashboard.', 'error'); return; }
+    state.tenant = tenants[0].tenant;
+    await loadChannels();
+  }
+
+  async function loadChannels() {
+    const data = await call(`${base}/tenants/${enc(state.tenant)}/channels`);
+    const body = $('channels');
+    body.replaceChildren();
+    if (!data.channels.length) {
+      const row = body.insertRow();
+      const td = cell(row, 'No channels have waiting or dead-lettered messages.', 'muted');
+      td.colSpan = 5;
+    }
+    for (const channel of data.channels) {
+      const row = body.insertRow();
+      row.className = 'pick' + (channel.channel === state.channel ? ' selected' : '');
+      row.tabIndex = 0;
+      cell(row, channel.channel, 'mono');
+      cell(row, channel.pending, 'num');
+      cell(row, age(channel.oldestReadyAgeSeconds), 'num');
+      cell(row, channel.deadLettered, 'num' + (channel.deadLettered > 0 ? ' bad' : ''));
+      cell(row, channel.pendingFaults, 'num');
+      const open = () => run(() => openChannel(channel.channel));
+      row.addEventListener('click', open);
+      row.addEventListener('keydown', event => { if (event.key === 'Enter') open(); });
+    }
+  }
+
+  async function openChannel(channel) {
+    state.channel = channel;
+    state.skip = 0;
+    state.messageId = null;
+    show('detail-section', false);
+    await Promise.all([loadChannels(), loadDead()]);
+  }
+
+  async function loadDead() {
+    const page = await call(`${channelUrl()}?skip=${state.skip}`);
+    state.page = page;
+    show('dead-section', true);
+    $('dead-title').textContent = `Dead letters: ${state.channel}`;
+    const body = $('dead');
+    body.replaceChildren();
+    if (!page.messages.length) {
+      const td = cell(body.insertRow(), 'No dead-lettered messages.', 'muted');
+      td.colSpan = 6;
+    }
+    for (const message of page.messages) {
+      const row = body.insertRow();
+      const addressable = message.messageId !== '00000000-0000-0000-0000-000000000000';
+      row.className = (addressable ? 'pick' : '') + (message.messageId === state.messageId ? ' selected' : '');
+      cell(row, when(message.failedAt));
+      const exception = cell(row, shortType(message.exceptionType));
+      exception.title = message.exceptionType || '';
+      for (const [flag, label] of [[message.expired, 'expired'], [message.nonRetryable, 'not retryable']]) {
+        if (!flag) continue;
+        const tag = document.createElement('span');
+        tag.className = 'tag';
+        tag.textContent = label;
+        exception.prepend(tag);
+      }
+      cell(row, message.attemptCount, 'num');
+      cell(row, message.operationId, 'mono');
+      cell(row, message.submittedBy, 'mono');
+      cell(row, addressable ? message.messageId : 'none (replay with the channel)', 'mono');
+      if (!addressable) continue;
+      row.tabIndex = 0;
+      const open = () => run(() => openMessage(message.messageId));
+      row.addEventListener('click', open);
+      row.addEventListener('keydown', event => { if (event.key === 'Enter') open(); });
+    }
+    const first = page.messages.length ? page.skip + 1 : 0;
+    $('page-info').textContent = `${first}–${page.skip + page.messages.length} of ${page.total}`;
+    $('prev').disabled = page.skip === 0;
+    $('next').disabled = page.skip + page.messages.length >= page.total;
+    $('replay-all').disabled = page.total === 0;
+    $('discard-expired').disabled = page.total === 0;
+  }
+
+  async function openMessage(messageId) {
+    const message = await call(`${channelUrl()}/${enc(messageId)}`);
+    state.messageId = messageId;
+    show('detail-section', true);
+    $('detail-id').textContent = message.messageId;
+    const fields = [
+      ['Channel', message.channel], ['Sent', when(message.sentTime)], ['Failed', when(message.failedAt)],
+      ['Attempts', message.attemptCount], ['Exception', message.exceptionType],
+      ['Operation id', message.operationId], ['Idempotency key', message.idempotencyKey],
+      ['Tenant', message.tenantCode], ['Submitted by', message.submittedBy],
+      ['Expired', message.expired ? 'Yes' : 'No'], ['Retryable', message.nonRetryable ? 'No' : 'Yes'],
+      ['Fault delivered', message.faultDelivered ? 'Yes' : 'No']
+    ];
+    $('detail-fields').replaceChildren(...fields.flatMap(([name, value]) => {
+      const dt = document.createElement('dt');
+      dt.textContent = name;
+      const dd = document.createElement('dd');
+      dd.textContent = value === null || value === undefined || value === '' ? '—' : String(value);
+      return [dt, dd];
+    }));
+    $('detail-error').textContent = [message.exceptionMessage, message.stackTrace].filter(Boolean).join('\n\n') || 'No error was recorded.';
+    $('detail-payload').textContent = JSON.stringify(message.payload, null, 2);
+    $('detail-view').textContent = {
+      fieldNames: '(field names only; values are hidden)',
+      values: '(personal data is masked)',
+      full: '(shown in full)'
+    }[message.payloadView] || '';
+    $('detail-section').scrollIntoView({ block: 'nearest' });
+    await loadDead();
+  }
+
+  async function afterAction(text) {
+    state.messageId = null;
+    show('detail-section', false);
+    // The last page may now be empty.
+    if (state.page && state.skip > 0 && state.page.messages.length <= 1) state.skip = Math.max(0, state.skip - state.page.take);
+    await Promise.all([loadChannels(), loadDead()]);
+    notify(text);
+  }
+
+  function askReason(title, text) {
+    return new Promise(resolve => {
+      const dialog = $('reason-dialog');
+      $('reason-title').textContent = title;
+      $('reason-text').textContent = text;
+      $('reason').value = '';
+      const finish = value => { dialog.close(); cleanup(); resolve(value); };
+      const submit = event => { event.preventDefault(); const reason = $('reason').value.trim(); if (reason) finish(reason); };
+      const cancel = () => finish(null);
+      const closed = () => { cleanup(); resolve(null); };
+      function cleanup() {
+        $('reason-form').removeEventListener('submit', submit);
+        $('reason-cancel').removeEventListener('click', cancel);
+        dialog.removeEventListener('cancel', closed);
+      }
+      $('reason-form').addEventListener('submit', submit);
+      $('reason-cancel').addEventListener('click', cancel);
+      dialog.addEventListener('cancel', closed);
+      dialog.showModal();
+    });
+  }
+
+  $('tenant').addEventListener('change', event => run(async () => {
+    state.tenant = event.target.value;
+    state.channel = null;
+    state.messageId = null;
+    show('dead-section', false);
+    show('detail-section', false);
+    notify('');
+    await loadChannels();
+  }));
+
+  $('refresh').addEventListener('click', () => run(async () => {
+    notify('');
+    await loadChannels();
+    if (state.channel) await loadDead();
+  }));
+
+  $('prev').addEventListener('click', () => run(async () => { state.skip = Math.max(0, state.skip - state.page.take); await loadDead(); }));
+  $('next').addEventListener('click', () => run(async () => { state.skip += state.page.take; await loadDead(); }));
+
+  $('replay-one').addEventListener('click', () => run(async () => {
+    await call(`${channelUrl()}/${enc(state.messageId)}/replay`, {});
+    await afterAction('The message was put back on the queue.');
+  }));
+
+  $('replay-all').addEventListener('click', () => run(async () => {
+    if (!confirm(`Replay all ${state.page.total} dead-lettered messages on this channel?`)) return;
+    const result = await call(`${channelUrl()}/replay`, {});
+    await afterAction(`${result.count} message(s) were put back on the queue.`);
+  }));
+
+  $('discard-one').addEventListener('click', () => run(async () => {
+    const reason = await askReason('Discard this message', 'The message is deleted and cannot be replayed afterwards. Your name and this reason are recorded.');
+    if (!reason) return;
+    await call(`${channelUrl()}/${enc(state.messageId)}/discard`, { reason });
+    await afterAction('The message was discarded.');
+  }));
+
+  $('discard-expired').addEventListener('click', () => run(async () => {
+    const reason = await askReason('Discard expired messages', 'Every message on this channel that was dead-lettered because it expired is deleted. Your name and this reason are recorded.');
+    if (!reason) return;
+    const result = await call(`${channelUrl()}/discard-expired`, { reason });
+    await afterAction(`${result.count} expired message(s) were discarded.`);
+  }));
+
+  run(loadTenants);
+})();
+</script>
+</body>
+</html>
