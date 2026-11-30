@@ -109,12 +109,16 @@ public class MessageBusReliabilityTests
 
         await WaitFor(() => consumer.CallCount >= 1);
         var firstFailure = DateTime.UtcNow;
+        // The rescheduled row is committed a moment after the consumer returns; read it
+        // only once it is out of the leased state so a slow build agent cannot make this
+        // catch the in-flight row (scheduledfor still null).
+        await WaitFor(async () => await db.ScheduledForAsync() != null);
         var first = await db.ScheduledForAsync();
 
         // Second delivery happens ~500ms later; the next delay is 4 × 500ms = 2s.
         await WaitFor(() => consumer.CallCount >= 2);
         var secondFailure = DateTime.UtcNow;
-        await Task.Delay(100);
+        await WaitFor(async () => await db.ScheduledForAsync() != null);
         var second = await db.ScheduledForAsync();
 
         Assert.That(first!.Value - firstFailure, Is.EqualTo(TimeSpan.FromMilliseconds(500)).Within(TimeSpan.FromMilliseconds(400)));
