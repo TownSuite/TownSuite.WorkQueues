@@ -844,11 +844,26 @@ internal class ArgumentThrowingConsumer : IConsumer<OrderSubmitted>
 internal class CountingConsumer : IConsumer<OrderSubmitted>
 {
     private int _count;
+    private long _firstDeliveredTicks;
+
     public int Count => _count;
+
+    /// <summary>
+    /// When this consumer first received a message (host UTC); null until the first delivery.
+    /// </summary>
+    public DateTime? FirstDeliveredAtUtc
+    {
+        get
+        {
+            var ticks = Interlocked.Read(ref _firstDeliveredTicks);
+            return ticks == 0 ? null : new DateTime(ticks, DateTimeKind.Utc);
+        }
+    }
 
     public Task Consume(ConsumeContext<OrderSubmitted> context)
     {
-        Interlocked.Increment(ref _count);
+        if (Interlocked.Increment(ref _count) == 1)
+            Interlocked.Exchange(ref _firstDeliveredTicks, DateTime.UtcNow.Ticks);
         return Task.CompletedTask;
     }
 }
