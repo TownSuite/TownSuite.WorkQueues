@@ -10,10 +10,12 @@ WORKDIR /src
 COPY ["Directory.Build.props", "Directory.Packages.props", "./"]
 COPY ["TownSuite.WorkQueues/TownSuite.WorkQueues.csproj", "TownSuite.WorkQueues/"]
 COPY ["TownSuite.WorkQueues.Client/TownSuite.WorkQueues.Client.csproj", "TownSuite.WorkQueues.Client/"]
+COPY ["TownSuite.WorkQueues.OpenTelemetry/TownSuite.WorkQueues.OpenTelemetry.csproj", "TownSuite.WorkQueues.OpenTelemetry/"]
 COPY ["TownSuite.WorkQueues.Server/TownSuite.WorkQueues.Server.csproj", "TownSuite.WorkQueues.Server/"]
 RUN dotnet restore "TownSuite.WorkQueues.Server/TownSuite.WorkQueues.Server.csproj"
 COPY TownSuite.WorkQueues/ TownSuite.WorkQueues/
 COPY TownSuite.WorkQueues.Client/ TownSuite.WorkQueues.Client/
+COPY TownSuite.WorkQueues.OpenTelemetry/ TownSuite.WorkQueues.OpenTelemetry/
 COPY TownSuite.WorkQueues.Server/ TownSuite.WorkQueues.Server/
 RUN dotnet publish "TownSuite.WorkQueues.Server/TownSuite.WorkQueues.Server.csproj" -c Release --no-restore -o /app/publish
 

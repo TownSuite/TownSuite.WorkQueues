@@ -27,6 +27,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TownSuite.WorkQueues.Server
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TownSuite.WorkQueues.Server.LoadTest", "TownSuite.WorkQueues.Server.LoadTest\TownSuite.WorkQueues.Server.LoadTest.csproj", "{9450FB0E-1AAA-4501-B26C-3BFA015602BF}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TownSuite.WorkQueues.OpenTelemetry", "TownSuite.WorkQueues.OpenTelemetry\TownSuite.WorkQueues.OpenTelemetry.csproj", "{20048688-C0C6-4A76-8EB8-3A2D55EF10A3}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -181,6 +183,18 @@ Global
 		{9450FB0E-1AAA-4501-B26C-3BFA015602BF}.Release|x64.Build.0 = Release|Any CPU
 		{9450FB0E-1AAA-4501-B26C-3BFA015602BF}.Release|x86.ActiveCfg = Release|Any CPU
 		{9450FB0E-1AAA-4501-B26C-3BFA015602BF}.Release|x86.Build.0 = Release|Any CPU
+		{20048688-C0C6-4A76-8EB8-3A2D55EF10A3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{20048688-C0C6-4A76-8EB8-3A2D55EF10A3}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{20048688-C0C6-4A76-8EB8-3A2D55EF10A3}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{20048688-C0C6-4A76-8EB8-3A2D55EF10A3}.Debug|x64.Build.0 = Debug|Any CPU
+		{20048688-C0C6-4A76-8EB8-3A2D55EF10A3}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{20048688-C0C6-4A76-8EB8-3A2D55EF10A3}.Debug|x86.Build.0 = Debug|Any CPU
+		{20048688-C0C6-4A76-8EB8-3A2D55EF10A3}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{20048688-C0C6-4A76-8EB8-3A2D55EF10A3}.Release|Any CPU.Build.0 = Release|Any CPU
+		{20048688-C0C6-4A76-8EB8-3A2D55EF10A3}.Release|x64.ActiveCfg = Release|Any CPU
+		{20048688-C0C6-4A76-8EB8-3A2D55EF10A3}.Release|x64.Build.0 = Release|Any CPU
+		{20048688-C0C6-4A76-8EB8-3A2D55EF10A3}.Release|x86.ActiveCfg = Release|Any CPU
+		{20048688-C0C6-4A76-8EB8-3A2D55EF10A3}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

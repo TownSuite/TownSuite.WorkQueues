@@ -1,15 +1,26 @@
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 using StackExchange.Redis;
+using TownSuite.WorkQueues.OpenTelemetry;
 using TownSuite.WorkQueues.Server.Stores;
 
 namespace TownSuite.WorkQueues.Server;
 
 internal static class ServerSetup
 {
+    /// <summary>Tag of the health checks that decide readiness (<c>/healthz/ready</c>).</summary>
+    internal const string ReadyTag = "ready";
+
+    /// <summary>Service name reported to OpenTelemetry when <c>OTEL_SERVICE_NAME</c> is not set.</summary>
+    internal const string DefaultServiceName = "townsuite-workqueues-server";
+
     public static IServiceCollection AddTopicServer(this IServiceCollection services, IConfiguration configuration)
     {
         var options = configuration.GetSection(TopicServerOptions.SectionName).Get<TopicServerOptions>() ?? new TopicServerOptions();
@@ -41,7 +52,8 @@ internal static class ServerSetup
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(jwt => ConfigureJwt(jwt, options.Jwt));
         services.AddAuthorization();
         services.AddProblemDetails();
-        services.AddHealthChecks().AddCheck<TopicStoreHealthCheck>("topic-store");
+        services.AddHealthChecks().AddCheck<TopicStoreHealthCheck>("topic-store", tags: [ReadyTag]);
+        AddTelemetry(services, configuration);
 
         services.Configure<ForwardedHeadersOptions>(f =>
         {
@@ -52,6 +64,37 @@ internal static class ServerSetup
         });
         return services;
     }
+
+    /// <summary>
+    /// Exports traces and metrics over OTLP when one of the standard <c>OTEL_EXPORTER_OTLP_*ENDPOINT</c>
+    /// settings is present. The exporter reads its endpoint, protocol and headers from those settings.
+    /// Nothing is collected when none is set.
+    /// </summary>
+    private static void AddTelemetry(IServiceCollection services, IConfiguration configuration)
+    {
+        var traces  = HasValue(configuration, "OTEL_EXPORTER_OTLP_ENDPOINT") || HasValue(configuration, "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT");
+        var metrics = HasValue(configuration, "OTEL_EXPORTER_OTLP_ENDPOINT") || HasValue(configuration, "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT");
+        if (!traces && !metrics) return;
+
+        var serviceName = configuration["OTEL_SERVICE_NAME"];
+        if (string.IsNullOrWhiteSpace(serviceName)) serviceName = DefaultServiceName;
+
+        var telemetry = services.AddOpenTelemetry().ConfigureResource(r => r.AddService(serviceName));
+        if (traces)
+            telemetry.WithTracing(t => t
+                // Probes would otherwise be most of the traces.
+                .AddAspNetCoreInstrumentation(o => o.Filter = context => !context.Request.Path.StartsWithSegments("/healthz"))
+                .AddWorkQueuesInstrumentation()
+                .AddOtlpExporter());
+        if (metrics)
+            telemetry.WithMetrics(m => m
+                .AddAspNetCoreInstrumentation()
+                .AddRuntimeInstrumentation()
+                .AddWorkQueuesInstrumentation()
+                .AddOtlpExporter());
+    }
+
+    private static bool HasValue(IConfiguration configuration, string key) => !string.IsNullOrWhiteSpace(configuration[key]);
 
     private static void ConfigureJwt(JwtBearerOptions jwt, JwtSettings settings)
     {
@@ -108,7 +151,11 @@ internal static class ServerSetup
 
         app.UseAuthentication();
         app.UseAuthorization();
+        // /healthz runs every check. Liveness runs none: a store outage must take the pod out of
+        // service (readiness), not restart it.
         app.MapHealthChecks("/healthz").AllowAnonymous();
+        app.MapHealthChecks("/healthz/live", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
+        app.MapHealthChecks("/healthz/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains(ReadyTag) }).AllowAnonymous();
         app.MapTopicEndpoints();
         return app;
     }

@@ -36,6 +36,12 @@ All notable changes to this project will be documented in this file.
 - **Load test and performance gate** — `TownSuite.WorkQueues.Server.LoadTest` and `run_loadtest.sh` run the
   server against Valkey in Docker. The Jenkins **Performance** stage fails the build when a scenario falls
   outside `TownSuite.WorkQueues.Server.LoadTest/baseline.json`.
+- **OpenTelemetry package** — new `TownSuite.WorkQueues.OpenTelemetry` (NuGet):
+  `AddWorkQueuesInstrumentation()` on a tracer provider adds the bus and HTTP client activity sources,
+  and on a meter provider adds the `TownSuite.WorkQueues` meter. Depends on `OpenTelemetry.Api` only.
+- **Server probes and telemetry** — `TownSuite.WorkQueues.Server` adds `GET /healthz/live` (no backend
+  query) and `GET /healthz/ready` (backend reachability) beside `/healthz`, and exports traces and
+  metrics over OTLP when a standard `OTEL_EXPORTER_OTLP_*ENDPOINT` setting is present. Off otherwise.
 
 ### Changes
 
