@@ -118,7 +118,9 @@ public class MessageBusReliabilityTests
         // Second delivery happens ~500ms later; the next delay is 4 × 500ms = 2s.
         await WaitFor(() => consumer.CallCount >= 2);
         var secondFailure = DateTime.UtcNow;
-        await WaitFor(async () => await db.ScheduledForAsync() != null);
+        // Claiming the row does not clear scheduledfor, so until the second failure is
+        // committed it still holds the first reschedule time. Wait for it to move on.
+        await WaitFor(async () => await db.ScheduledForAsync() is { } s && s > first!.Value);
         var second = await db.ScheduledForAsync();
 
         Assert.That(first!.Value - firstFailure, Is.EqualTo(TimeSpan.FromMilliseconds(500)).Within(TimeSpan.FromMilliseconds(400)));
