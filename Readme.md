@@ -894,7 +894,9 @@ no inbound firewall rules are needed where they run.
 | `POST …/messages/{receipt}/ack` | `subscribe:{topic}` | Acknowledges a delivery. `410` if its lease was lost and it may be redelivered |
 | `POST …/messages/{receipt}/nack` | `subscribe:{topic}` | Retries after `RetryDelay` (body `{ "error": "…" }` is optional) |
 | `DELETE …/subscriptions/{subscriberId}` | `subscribe:{topic}` | Removes the subscription and its waiting messages |
-| `GET /healthz` | none | Backend reachability, for probes (plain HTTP allowed) |
+| `GET /healthz` | none | Every check, for monitoring (plain HTTP allowed) |
+| `GET /healthz/live` | none | Liveness probe: the process answers. Does not query the backend |
+| `GET /healthz/ready` | none | Readiness probe: `503` while the backend cannot be reached |
 
 Delivery follows the bus rules. A received message is held for `ClaimLease` (30 s) and is delivered
 again if it is not acknowledged; after `MaxRetries` (5) unacknowledged deliveries it is dead-lettered. A
@@ -937,9 +939,27 @@ suit low-volume traffic, such as cache invalidation and release or configuration
 Redis for heavier traffic, and load-test the HTTP layer against it first. Changing backend does not move
 existing subscriptions or messages.
 
+### Probes and telemetry
+
+Point the Kubernetes probes at `/healthz/live` and `/healthz/ready`. A backend outage fails readiness,
+so the pod leaves the service, but not liveness, because a restart does not bring the backend back.
+
+```yaml
+livenessProbe:  { httpGet: { path: /healthz/live,  port: 8080 } }
+readinessProbe: { httpGet: { path: /healthz/ready, port: 8080 } }
+```
+
+The server exports OpenTelemetry traces and metrics over OTLP when one of the standard
+`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` settings is present; with none set, nothing is collected. The
+exporter takes its protocol and headers from the other `OTEL_EXPORTER_OTLP_*` variables. The service
+name is `OTEL_SERVICE_NAME`, or `townsuite-workqueues-server`. Traces cover HTTP requests (probes
+excluded) and the `TownSuite.WorkQueues` sources; metrics cover HTTP, the .NET runtime and the
+`TownSuite.WorkQueues` meter.
+
 ### Tokens
 
-Every endpoint but `/healthz` needs a bearer token whose signature, issuer, audience and lifetime are
+Every endpoint but the `/healthz` probes needs a bearer token whose signature, issuer, audience and lifetime are
 valid (otherwise `401`). The token's `scope` claim (or `Jwt:TopicClaimType`) must grant the topic
 (otherwise `403`). Values are space-separated, or the claim can be repeated:
 
@@ -1034,6 +1054,17 @@ builder.Services.AddOpenTelemetry()
     .WithMetrics(m => m.AddMeter(WorkQueueMetrics.MeterName).AddPrometheusExporter());
 ```
 
+Or, with the `TownSuite.WorkQueues.OpenTelemetry` package, one call for each provider. It adds the meter
+above, the bus's activity source and the HTTP client's:
+
+```csharp
+builder.Services.AddOpenTelemetry()
+    .WithTracing(t => t.AddWorkQueuesInstrumentation().AddOtlpExporter())
+    .WithMetrics(m => m.AddWorkQueuesInstrumentation().AddOtlpExporter());
+```
+
+The package depends on `OpenTelemetry.Api` only; exporters and the SDK are the application's choice.
+
 ### Queue statistics
 
 Backlog size and age need a query, so they are read on demand:
@@ -1093,6 +1124,22 @@ builder.Services.AddHealthChecks().AddMessageBus(configure: o => o
 
 Pass `busFactory` to check a bus that is not the DI-registered `IMessageBus` (for example one per tenant),
 and register one check per bus with distinct names.
+
+The check is an ordinary `IHealthCheck`, so it is served by ASP.NET Core's `MapHealthChecks`. Tag it to
+choose which probe it answers. A backlog should usually page someone rather than restart or unroute
+the pod, so keep it out of liveness:
+
+```csharp
+builder.Services.AddHealthChecks().AddMessageBus(tags: ["ready"], configure: o => o
+    .Queue<PaymentConfirmed>(q => q.MaxDeadLettered = 0));
+
+app.MapHealthChecks("/healthz");
+app.MapHealthChecks("/healthz/live",  new HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/healthz/ready", new HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") });
+```
+
+A threshold reports `Degraded` by default, which `MapHealthChecks` answers with `200`. Set
+`MessageBusHealthCheckOptions.FailureStatus` to `HealthStatus.Unhealthy` to answer `503` instead.
 
 ---
 

@@ -43,7 +43,9 @@ flowchart LR
 | `POST …/messages/{receipt}/ack` | `subscribe:{topic}` | Acknowledges a delivery. `410` if its lease was lost and it may be delivered again |
 | `POST …/messages/{receipt}/nack` | `subscribe:{topic}` | Retries after `RetryDelay`; optional body `{ "error": "…" }` |
 | `DELETE …/subscriptions/{subscriberId}` | `subscribe:{topic}` | Removes the subscription and its waiting messages |
-| `GET /healthz` | none | Backend reachability, for probes (plain HTTP allowed) |
+| `GET /healthz` | none | Every check, for monitoring (plain HTTP allowed) |
+| `GET /healthz/live` | none | Liveness probe: the process answers. Does not query the backend |
+| `GET /healthz/ready` | none | Readiness probe: `503` while the backend cannot be reached |
 
 Topic and subscriber names are 1–200 letters, digits, `.`, `_` or `-`, starting with a letter or digit.
 
@@ -102,9 +104,27 @@ Which backend it uses is one setting, `WorkQueuesServer:Backend`:
 
 On SQL Server and Postgres, publishing writes one `topicdelivery` row per active subscription. On Redis or Valkey, each topic is a stream with one consumer group per subscription, so a message is written once. Changing backend does not move existing subscriptions or messages.
 
+## Probes and telemetry
+
+Point the Kubernetes probes at `/healthz/live` and `/healthz/ready`. A backend outage fails readiness,
+so the pod leaves the service, but not liveness, because a restart does not bring the backend back.
+
+```yaml
+livenessProbe:  { httpGet: { path: /healthz/live,  port: 8080 } }
+readinessProbe: { httpGet: { path: /healthz/ready, port: 8080 } }
+```
+
+The server exports OpenTelemetry traces and metrics over OTLP when one of the standard
+`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` settings is present; with none set, nothing is collected. The
+exporter takes its protocol and headers from the other `OTEL_EXPORTER_OTLP_*` variables. The service
+name is `OTEL_SERVICE_NAME`, or `townsuite-workqueues-server`. Traces cover HTTP requests (probes
+excluded) and the `TownSuite.WorkQueues` sources; metrics cover HTTP, the .NET runtime and the
+`TownSuite.WorkQueues` meter.
+
 ## Tokens
 
-Every endpoint but `/healthz` needs a bearer token with a valid signature, issuer, audience and lifetime (otherwise `401`). Its `scope` claim (or `Jwt:TopicClaimType`) must grant the topic (otherwise `403`). Values are space-separated, or the claim can be repeated:
+Every endpoint but the `/healthz` probes needs a bearer token with a valid signature, issuer, audience and lifetime (otherwise `401`). Its `scope` claim (or `Jwt:TopicClaimType`) must grant the topic (otherwise `403`). Values are space-separated, or the claim can be repeated:
 
 ```
 scope: "publish:fees-changed subscribe:cache-invalidation"

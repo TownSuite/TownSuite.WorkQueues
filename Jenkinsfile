@@ -113,6 +113,8 @@ pipeline {
                             --configuration Release --no-build --output build
                         dotnet pack TownSuite.WorkQueues.Client/TownSuite.WorkQueues.Client.csproj \
                             --configuration Release --no-build --output build
+                        dotnet pack TownSuite.WorkQueues.OpenTelemetry/TownSuite.WorkQueues.OpenTelemetry.csproj \
+                            --configuration Release --no-build --output build
                         '''
                     }
                 }
