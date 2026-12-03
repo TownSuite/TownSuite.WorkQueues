@@ -108,6 +108,8 @@ The polling loop starts when the bus is constructed. Messages are delivered with
 - [Configuration reference]({{ '/docs/configuration/' | relative_url }}) — batch size, retries, and delays
 - [Delivery controls]({{ '/docs/delivery-controls/' | relative_url }}) — graceful drain, tracing, priority, batch publish, size and rate limits
 - [HTTPS server]({{ '/docs/http-server/' | relative_url }}) — publish and subscribe across data centres
+- [Dashboard]({{ '/docs/dashboard/' | relative_url }}) — see dead-lettered messages, and replay or discard them with an audit trail
+- [Conventions]({{ '/docs/conventions/' | relative_url }}) — which writes to queue, message contracts, retention, and the shared retry defaults
 - [PostgreSQL backend]({{ '/docs/backends/postgres/' | relative_url }})
 - [SQL Server backend]({{ '/docs/backends/sqlserver/' | relative_url }})
 - [Redis backend]({{ '/docs/backends/redis/' | relative_url }})
