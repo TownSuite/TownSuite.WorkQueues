@@ -44,6 +44,11 @@ All notable changes to this project will be documented in this file.
 - Claim order is now `priority, timecreatedutc, id`. Messages published in one transaction (or one
   batch), which share a timestamp, are now delivered in insertion order.
 - `WorkQueueMetrics.RecordPublished(transport, channel, count)` overload.
+- **Dependencies:** `Microsoft.Extensions.*` 9.0.10 → 10.0.15 (still supports net8.0), so consumers now
+  need 10.x of those packages; `Microsoft.Data.Sqlite` 9.0.6 → 10.0.15, which brings
+  `SQLitePCLRaw` 2.1.13 and clears the NU1902 vulnerability warning on 2.1.10;
+  `Microsoft.Data.SqlClient` 6.1.8, `StackExchange.Redis` 2.13.23, `Dapper` 2.1.100. Npgsql stays on
+  8.0.x. Test and benchmark packages updated within their current major versions.
 
 ### Upgrading
 

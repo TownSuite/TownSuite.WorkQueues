@@ -433,7 +433,7 @@ public class MessageBusDeliveryControlTests
     [Test]
     public async Task Redis_DeliveryControl()
     {
-        await using var container = new RedisBuilder().Build();
+        await using var container = new RedisBuilder(TestImages.Redis).Build();
         await container.StartAsync();
         using var mux = ConnectionMultiplexer.Connect(container.GetConnectionString());
         int prefix = 0;

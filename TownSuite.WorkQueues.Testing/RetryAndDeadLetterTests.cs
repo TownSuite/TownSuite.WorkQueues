@@ -176,7 +176,7 @@ public class RetryAndDeadLetterTests
     [Test]
     public async Task Redis_ConsumerAlwaysThrows_MessageMovedToDeadLetterStream()
     {
-        await using var container = new RedisBuilder().Build();
+        await using var container = new RedisBuilder(TestImages.Redis).Build();
         await container.StartAsync();
 
         using var mux = ConnectionMultiplexer.Connect(container.GetConnectionString());
@@ -316,7 +316,7 @@ public class RetryAndDeadLetterTests
     [Test]
     public async Task Redis_ReplayDeadLettered_ReenqueuesEntriesFromDeadStream()
     {
-        await using var container = new RedisBuilder().Build();
+        await using var container = new RedisBuilder(TestImages.Redis).Build();
         await container.StartAsync();
 
         using var mux = ConnectionMultiplexer.Connect(container.GetConnectionString());

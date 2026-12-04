@@ -11,7 +11,7 @@ public class RedisWorkQueueTests
     [Test]
     public async Task EnqueueDequeue_ReturnsMessage()
     {
-        await using var container = new RedisBuilder().Build();
+        await using var container = new RedisBuilder(TestImages.Redis).Build();
         await container.StartAsync();
 
         using var mux = ConnectionMultiplexer.Connect(container.GetConnectionString());
@@ -28,7 +28,7 @@ public class RedisWorkQueueTests
     [Test]
     public async Task Dequeue_EmptyChannel_ReturnsNull()
     {
-        await using var container = new RedisBuilder().Build();
+        await using var container = new RedisBuilder(TestImages.Redis).Build();
         await container.StartAsync();
 
         using var mux = ConnectionMultiplexer.Connect(container.GetConnectionString());
@@ -42,7 +42,7 @@ public class RedisWorkQueueTests
     [Test]
     public async Task Enqueue_MultipleMessages_DequeuesInFifoOrder()
     {
-        await using var container = new RedisBuilder().Build();
+        await using var container = new RedisBuilder(TestImages.Redis).Build();
         await container.StartAsync();
 
         using var mux = ConnectionMultiplexer.Connect(container.GetConnectionString());
