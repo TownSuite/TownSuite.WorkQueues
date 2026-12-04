@@ -95,7 +95,7 @@ public class NewFeaturesTests
     [Test]
     public async Task Redis_FaultConsumer_CalledOnDeadLetter()
     {
-        await using var container = new RedisBuilder().Build();
+        await using var container = new RedisBuilder(TestImages.Redis).Build();
         await container.StartAsync();
 
         using var mux = ConnectionMultiplexer.Connect(container.GetConnectionString());
@@ -270,7 +270,7 @@ public class NewFeaturesTests
     [Test]
     public async Task Redis_ConsumeContext_HasMessageIdAndSentTime()
     {
-        await using var container = new RedisBuilder().Build();
+        await using var container = new RedisBuilder(TestImages.Redis).Build();
         await container.StartAsync();
 
         using var mux = ConnectionMultiplexer.Connect(container.GetConnectionString());
