@@ -103,6 +103,7 @@ cycle (within `MaxWaitTime`, default 5 s).
 - [Dead-Letter Queue & Retries](#dead-letter-queue--retries)
   - [Programmatic replay via ReplayDeadLettered\<T\>](#programmatic-replay-via-replaydeadletteredt)
   - [Listing dead-lettered messages](#listing-dead-lettered-messages)
+  - [Administration by channel name](#administration-by-channel-name)
   - [Fault delivery guarantees](#fault-delivery-guarantees)
   - [Retry backoff](#retry-backoff)
   - [Non-retryable exceptions](#non-retryable-exceptions)
@@ -118,6 +119,8 @@ cycle (within `MaxWaitTime`, default 5 s).
 - [Graceful Shutdown (drain)](#graceful-shutdown-drain)
 - [Cross-Data-Centre Messaging (HTTPS server)](#cross-data-centre-messaging-https-server)
 - [Purging Old Messages](#purging-old-messages)
+- [Dashboard](#dashboard)
+- [Conventions and Shared Defaults](#conventions-and-shared-defaults)
 - [Monitoring: Metrics & Queue Statistics](#monitoring-metrics--queue-statistics)
   - [Tracing](#tracing)
   - [Health checks](#health-checks)
@@ -618,6 +621,30 @@ foreach (var dead in page)
 `Message` is `null` (default) if the stored payload no longer deserialises to `T`; `Payload` always
 holds the raw JSON. Error details are recorded from this version on; older dead-letters list without them.
 
+### Administration by channel name
+
+A support tool or dashboard usually does not have the message types. `IMessageBusAdmin`, implemented by
+every built-in bus, does the same work by channel name (the message type's full name), and adds discard:
+
+```csharp
+IMessageBusAdmin admin = bus;
+
+foreach (var channel in await admin.GetChannels())
+{
+    QueueStatistics stats = await admin.GetQueueStatistics(channel);
+    IReadOnlyList<DeadLetteredMessage> dead = await admin.GetDeadLettered(channel, skip: 0, take: 50);
+}
+
+DeadLetteredMessage? one = await admin.FindDeadLettered(channel, messageId);
+await admin.ReplayDeadLettered(channel, messageId);     // or ReplayDeadLettered(channel) for all
+await admin.DiscardDeadLettered(channel, messageId);    // deletes it for good
+await admin.DiscardExpiredDeadLettered(channel);        // deletes dead-letters that expired
+```
+
+`GetChannels` lists the channels with waiting or dead-lettered messages, plus the channels the bus
+consumes; on Redis it lists every channel ever published to. A discarded message cannot be replayed, so
+record who discarded it and why first. The [dashboard](#dashboard) does that for you.
+
 ### Fault delivery guarantees
 
 `Fault<T>` delivery is **at-least-once**, like message delivery:
@@ -1007,6 +1034,81 @@ long dead      = await bus.PurgeDeadLettered<PaymentConfirmed>(DateTimeOffset.Ut
 delivered for those messages. Both delete in batches so they can run against a busy queue. On Redis,
 `PurgeProcessed` trims each stream no further than the oldest entry any consumer group still needs.
 
+`AddWorkQueuePurge` runs `PurgeProcessed` for you: a hosted service that purges every registered bus once
+a day, keeping 30 days by default. It never purges dead letters.
+
+```csharp
+services.AddWorkQueuePurge();                               // 30 days, once a day
+services.AddWorkQueuePurge(TimeSpan.FromDays(14), o =>
+{
+    o.Interval = TimeSpan.FromHours(6);
+    o.Buses = sp => sp.GetRequiredService<TenantBuses>().All;   // one bus per tenant database
+});
+```
+
+---
+
+## Dashboard
+
+`TownSuite.WorkQueues.Dashboard` mounts an admin page in an ASP.NET Core host: queue counts per tenant and
+channel, dead-lettered messages with their error and a redacted payload, and replay and discard with an
+audit trail.
+
+```csharp
+builder.Services.AddWorkQueuesDashboard(o =>
+{
+    o.UseQueues(new DashboardQueue("default", bus));   // or one entry per tenant
+    o.PayloadPolicy      = "QueuePayload";             // may see payload values
+    o.PersonalDataPolicy = "QueuePersonal";            // may also see [PersonalData] properties
+});
+builder.Services.AddSingleton<IWorkQueuesDashboardAudit, MyAuditSink>();
+
+app.MapWorkQueuesDashboard("/admin/queues", "QueueAdmin");   // every route requires this policy
+```
+
+- The host supplies authentication and the policies; there is no anonymous access.
+- Without `PayloadPolicy` a viewer sees field names only. Masking fails closed: a value is shown only when
+  it matches a property of the message type that is not marked `[PersonalData]`.
+- A discard needs a reason. Replays, discards and views of payload values are logged and passed to every
+  registered `IWorkQueuesDashboardAudit`.
+- Every POST must carry the `X-WorkQueues-Dashboard` header, which blocks cross-site requests.
+
+See [`jekyll_site/docs/dashboard.md`](jekyll_site/docs/dashboard.md) for the full guide.
+
+---
+
+## Conventions and Shared Defaults
+
+`UseTownSuiteDefaults` applies one of two sets of retry, lease and batch values, and a default rule for
+which exceptions are not worth retrying, so every service uses the same values:
+
+```csharp
+var options = new SqlServerTransportOptions { ConnectionString = connectionString };
+options.UseTownSuiteDefaults(QueueProfile.Posting)
+       .NonRetryable<MyBusinessRuleException>();
+```
+
+| Option | `Posting` | `CrossSystem` | Library default |
+|---|---|---|---|
+| `MaxRetries` | 6 | 10 | 3 |
+| `RetryDelay` / `RetryBackoffMultiplier` | 30 s / 2 | 30 s / 2 | 0 / 1 |
+| `MaxRetryDelay` | 10 min | 30 min | 1 day |
+| First failure to dead letter | about 15 min | about 2 h | seconds |
+| `ClaimLease` | 2 min | 5 min | none |
+| `MaxBatchSize` / `MaxConcurrency` | 10 / 1 | 10 / 4 | 100 / 1 |
+| `MaxMessageSize` | 16 MB | 16 MB | no limit |
+| `DrainTimeout` | 25 s | 25 s | 30 s |
+
+`Posting` is for work in the consumer's own database; `CrossSystem` is for calls to another service and
+for notifications. Not retried by default: `ValidationException`, `ArgumentException`, `FormatException`,
+`JsonException`, `NotSupportedException`, and an HTTP 4xx other than 408 and 429.
+`NonRetryable<TException>()` and `NonRetryable<TException>(predicate)` add your own.
+
+The same package has `IQueuedMessage` (the idempotency key, tenant, submitting user and operation id every
+message carries) and `[PersonalData]` (marks properties the dashboard masks). The rules behind these
+values, including message naming, retention, tenancy and personal data, are in
+[`jekyll_site/docs/conventions.md`](jekyll_site/docs/conventions.md).
+
 ---
 
 ## Monitoring: Metrics & Queue Statistics
@@ -1140,6 +1242,12 @@ dotnet test -f net10.0           # one framework
 Running the `net8.0` tests needs the .NET 8 runtime installed alongside the SDK.
 
 No external database setup or `appsettings.json` changes are needed.
+
+The dashboard tests run against SQLite and need no Docker:
+
+```bash
+dotnet test TownSuite.WorkQueues.Dashboard.Testing
+```
 
 ---
 

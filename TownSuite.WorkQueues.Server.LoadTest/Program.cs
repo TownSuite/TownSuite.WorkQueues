@@ -16,6 +16,9 @@ Baseline baseline = cli.BaselinePath != null
     ? JsonSerializer.Deserialize<Baseline>(await File.ReadAllTextAsync(cli.BaselinePath), json)!
     : new Baseline { Scenarios = new() { cli.AdHocScenario() } };
 
+if (cli.CorrectnessOnly)
+    Console.WriteLine("--correctness-only: throughput and p99 thresholds are reported but not enforced.");
+
 var runner = new LoadRunner(cli.Url, cli.SigningKey);
 await runner.WaitUntilHealthyAsync(TimeSpan.FromSeconds(60));
 
@@ -25,7 +28,7 @@ foreach (var scenario in baseline.Scenarios.Where(s => cli.Only == null || s.Nam
     Console.WriteLine($"=== {scenario.Name}: {scenario.Publishers} publishers, {scenario.Subscriptions} subscriptions x " +
                       $"{scenario.ReceiversPerSubscription} receivers, {scenario.DurationSeconds}s, {scenario.PayloadBytes}B");
     var measured = await runner.RunAsync(scenario);
-    var failures = scenario.Thresholds?.Check(measured) ?? new List<string>();
+    var failures = scenario.Thresholds?.Check(measured, cli.CorrectnessOnly) ?? new List<string>();
     results.Add(new ScenarioResult(scenario.Name, scenario, measured, failures));
 
     Console.WriteLine(measured.Describe());
@@ -87,16 +90,21 @@ sealed class Thresholds
     public long MaxDuplicates { get; set; }
     public long MaxErrors { get; set; }
 
-    public List<string> Check(Measured m)
+    // correctnessOnly: check missing, duplicate and error counts only. For a machine smaller than
+    // the one the baseline was calibrated on, where throughput and latency are not comparable.
+    public List<string> Check(Measured m, bool correctnessOnly = false)
     {
         var failures = new List<string>();
         void Below(string what, double actual, double? min) { if (min is { } v && actual < v) failures.Add($"{what} {actual:F0} is below the baseline minimum {v:F0}"); }
         void Above(string what, double actual, double? max) { if (max is { } v && actual > v) failures.Add($"{what} {actual:F1} is above the baseline maximum {v:F1}"); }
 
-        Below("published msg/s", m.PublishedPerSecond, MinPublishedPerSecond);
-        Below("delivered copies/s", m.DeliveredPerSecond, MinDeliveredPerSecond);
-        Above("publish p99 ms", m.PublishLatency.P99, MaxPublishP99Ms);
-        Above("end-to-end p99 ms", m.EndToEndLatency.P99, MaxEndToEndP99Ms);
+        if (!correctnessOnly)
+        {
+            Below("published msg/s", m.PublishedPerSecond, MinPublishedPerSecond);
+            Below("delivered copies/s", m.DeliveredPerSecond, MinDeliveredPerSecond);
+            Above("publish p99 ms", m.PublishLatency.P99, MaxPublishP99Ms);
+            Above("end-to-end p99 ms", m.EndToEndLatency.P99, MaxEndToEndP99Ms);
+        }
         Above("missing copies", m.Missing, MaxMissing);
         Above("duplicate copies", m.Duplicates, MaxDuplicates);
         Above("errors", m.Errors.Values.Sum(), MaxErrors);
@@ -261,6 +269,8 @@ public sealed class LoadMessage
 
 sealed record Cli(string Url, string SigningKey, string? BaselinePath, string? ReportPath, string? Only, string[] Args)
 {
+    public bool CorrectnessOnly => Args.Contains("--correctness-only");
+
     public static Cli Parse(string[] a)
     {
         string? Get(string name) { var i = Array.IndexOf(a, "--" + name); return i >= 0 && i + 1 < a.Length ? a[i + 1] : null; }
