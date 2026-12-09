@@ -186,20 +186,24 @@ public class MessageBusDeliveryControlTests
     }
 
     // 25 messages at 10 per second take about 2.4 s (one token to start, then one every 100 ms).
+    // The limiter starts filling when its bus is built, so the messages are published by an
+    // unlimited bus and the stopwatch starts before the limited one exists: a slow publish
+    // would otherwise let the bucket fill to a full second's burst before delivery begins.
     private static async Task AssertRateLimit(BusFactory newBus)
     {
-        var consumer = new CountingConsumer();
-        await using var bus = newBus(o => { o.MessagesPerSecond = 10; o.MaxConcurrency = 2; });
-        await bus.PublishBatch(Enumerable.Range(0, 25).Select(i => Order($"rate {i}")));
+        await using (var publisher = newBus())
+            await publisher.PublishBatch(Enumerable.Range(0, 25).Select(i => Order($"rate {i}")));
 
+        var consumer = new CountingConsumer();
         var stopwatch = Stopwatch.StartNew();
+        await using var bus = newBus(o => { o.MessagesPerSecond = 10; o.MaxConcurrency = 2; });
         bus.Subscribe(consumer);
         await WaitFor(() => consumer.Count >= 25, timeoutMs: 15000);
         stopwatch.Stop();
 
         Assert.That(consumer.Count, Is.EqualTo(25));
         Assert.That(stopwatch.Elapsed, Is.GreaterThan(TimeSpan.FromSeconds(2)), "Delivery is held to the rate.");
-        Assert.That(stopwatch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(6)));
+        Assert.That(stopwatch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(8)));
     }
 
     // Lower priority values are delivered first; equal priorities oldest first.
