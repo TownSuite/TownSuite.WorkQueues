@@ -185,21 +185,27 @@ public class MessageBusDeliveryControlTests
         Assert.That(faults.Received.AttemptCount, Is.EqualTo(1), "Dead-lettered on the first claim, not retried.");
     }
 
-    // 25 messages at 10 per second take about 2.4 s (one token to start, then one every 100 ms).
+    // 25 messages at 10 per second take at least 2.4 s: the limiter starts with one token
+    // and refills one every 100 ms from bus construction, so the cumulative rate can never
+    // exceed 10/s even though the bucket holds up to a one-second burst. The stopwatch
+    // starts at construction so a slow build agent cannot pre-accumulate tokens before
+    // subscribe. The upper bound only catches a limiter that is badly off (one message a
+    // second would take 24 s); a slow CI disk alone has pushed delivery of 25 SQLite rows
+    // close to 10 s, so it cannot be tight.
     private static async Task AssertRateLimit(BusFactory newBus)
     {
         var consumer = new CountingConsumer();
+        var stopwatch = Stopwatch.StartNew();
         await using var bus = newBus(o => { o.MessagesPerSecond = 10; o.MaxConcurrency = 2; });
         await bus.PublishBatch(Enumerable.Range(0, 25).Select(i => Order($"rate {i}")));
 
-        var stopwatch = Stopwatch.StartNew();
         bus.Subscribe(consumer);
-        await WaitFor(() => consumer.Count >= 25, timeoutMs: 15000);
+        await WaitFor(() => consumer.Count >= 25, timeoutMs: 30000);
         stopwatch.Stop();
 
         Assert.That(consumer.Count, Is.EqualTo(25));
-        Assert.That(stopwatch.Elapsed, Is.GreaterThan(TimeSpan.FromSeconds(2)), "Delivery is held to the rate.");
-        Assert.That(stopwatch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(6)));
+        Assert.That(stopwatch.Elapsed, Is.GreaterThan(TimeSpan.FromSeconds(2.3)), "Delivery is held to the rate.");
+        Assert.That(stopwatch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(20)), "The limiter does not throttle far below the rate.");
     }
 
     // Lower priority values are delivered first; equal priorities oldest first.
@@ -233,8 +239,9 @@ public class MessageBusDeliveryControlTests
         Assert.That((await bus.GetQueueStatistics<OrderSubmitted>()).PendingCount, Is.EqualTo(count));
 
         bus.Subscribe(consumer);
-        // Consuming is not what is under test; allow slow CI disks (SQLite completes one row per write).
-        await WaitFor(() => consumer.Names.Count >= count, timeoutMs: Math.Max(30000, count * 50));
+        // Consuming is not what is under test, so wait as long as delivery keeps moving: a slow
+        // CI disk has managed only four SQLite rows a second (one write per completed row).
+        await WaitWhileProgressing(() => consumer.Names.Count, count);
         Assert.That(consumer.Names, Is.EqualTo(names), "Delivered in input order.");
         Assert.That(consumer.Ids, Is.EqualTo(ids), "Ids are returned in input order.");
     }
@@ -488,6 +495,23 @@ public class MessageBusDeliveryControlTests
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (!predicate() && DateTime.UtcNow < deadline)
             await Task.Delay(25);
+    }
+
+    // Waits until progress() reaches target, giving up only when it has not moved for stallMs.
+    private static async Task WaitWhileProgressing(Func<int> progress, int target, int stallMs = 15000)
+    {
+        var last = progress();
+        var stallDeadline = DateTime.UtcNow.AddMilliseconds(stallMs);
+        while (last < target && DateTime.UtcNow < stallDeadline)
+        {
+            await Task.Delay(50);
+            var now = progress();
+            if (now != last)
+            {
+                last = now;
+                stallDeadline = DateTime.UtcNow.AddMilliseconds(stallMs);
+            }
+        }
     }
 
     private static async Task WaitFor(Func<Task<bool>> predicate, int timeoutMs = 4000)

@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ---
 
-## [Unreleased]
+## [26.2.0] — 2026-11-30
 
 ### New features
 
@@ -33,6 +33,28 @@ All notable changes to this project will be documented in this file.
   expiry, JWT bearer auth with per-topic `publish:`/`subscribe:` claims, HTTPS only, size limit, and
   trace propagation across data centres. SQL Server, PostgreSQL and Redis backends, chosen with
   `WorkQueuesServer:Backend`. Works with Valkey as well as Redis.
+- **Administration by channel name** — new `IMessageBusAdmin`, implemented by every built-in bus:
+  `GetChannels`, `GetQueueStatistics(channel)`, `GetDeadLettered(channel, skip, take)`,
+  `FindDeadLettered(channel, messageId)`, `ReplayDeadLettered(channel)` / `(channel, messageId)`, and two
+  calls that had no typed form: `DiscardDeadLettered(channel, messageId)` deletes one dead-letter for good,
+  and `DiscardExpiredDeadLettered(channel)` deletes those that expired. The non-generic
+  `DeadLetteredMessage` carries the fields of `DeadLetteredMessage<T>` without the deserialised message.
+  All transports.
+- **Dashboard** — new `TownSuite.WorkQueues.Dashboard` package (NuGet). `AddWorkQueuesDashboard` and
+  `MapWorkQueuesDashboard(pattern, policy)` mount a page and JSON API in an ASP.NET Core host: counts per
+  tenant and channel, dead-lettered messages with their error, replay one or all, discard with a required
+  reason, and discard expired. Payloads show field names only unless the viewer meets `PayloadPolicy`;
+  `[PersonalData]` properties stay masked unless they also meet `PersonalDataPolicy`. Replays, discards and
+  views of payload values go to the log and to every registered `IWorkQueuesDashboardAudit`.
+- **Shared defaults** — `options.UseTownSuiteDefaults(QueueProfile.Posting | CrossSystem)` sets retries,
+  backoff, lease, batch size, concurrency, message size and drain timeout, and a default `IsRetryable`
+  (`TownSuiteDefaults.IsRetryableByDefault`). `NonRetryable<TException>()` and
+  `NonRetryable<TException>(predicate)` add exception types to whatever `IsRetryable` is already set.
+- **Message conventions** — `IQueuedMessage` (`IdempotencyKey`, `TenantCode`, `SubmittedBy`, `OperationId`)
+  and `[PersonalData]` for properties that tools must mask.
+- **Scheduled purge** — `services.AddWorkQueuePurge(processedRetention?, configure?)` registers a hosted
+  service that runs `PurgeProcessed` on every registered bus (or the buses you supply) once a day, keeping
+  30 days by default. Dead-letters are never purged by it.
 - **Load test and performance gate** — `TownSuite.WorkQueues.Server.LoadTest` and `run_loadtest.sh` run the
   server against Valkey in Docker. The Jenkins **Performance** stage fails the build when a scenario falls
   outside `TownSuite.WorkQueues.Server.LoadTest/baseline.json`.
@@ -49,6 +71,10 @@ All notable changes to this project will be documented in this file.
   `SQLitePCLRaw` 2.1.13 and clears the NU1902 vulnerability warning on 2.1.10;
   `Microsoft.Data.SqlClient` 6.1.8, `StackExchange.Redis` 2.13.23, `Dapper` 2.1.100. Npgsql stays on
   8.0.x. Test and benchmark packages updated within their current major versions.
+- Messages written by v1.x (Newtonsoft, `TypeNameHandling.All`) with a collection in a property now
+  deserialise. The `{"$type":…,"$values":[…]}` wrapper was unwrapped only at the root, so such a message
+  reached its consumer as `null`.
+- `TownSuite.WorkQueues` now references `Microsoft.Extensions.Hosting.Abstractions`, for the purge service.
 
 ### Upgrading
 
@@ -58,6 +84,8 @@ All notable changes to this project will be documented in this file.
   (for example WebPortals' WebDbMigrations) must add them before this version is deployed.
 - Transports' `Publish(message, connection, transaction, …)` overrides moved into `MessageBusBase`;
   callers are unaffected.
+- The typed `ReplayDeadLettered<T>`, `GetDeadLettered<T>` and `GetQueueStatistics<T>` are implemented once
+  in `MessageBusBase` on top of the channel-name calls; callers are unaffected. No schema change.
 
 ---
 
