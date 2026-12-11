@@ -185,20 +185,21 @@ public class MessageBusDeliveryControlTests
         Assert.That(faults.Received.AttemptCount, Is.EqualTo(1), "Dead-lettered on the first claim, not retried.");
     }
 
-    // 25 messages at 10 per second take at least 2.4 s: the limiter starts with one token
-    // and refills one every 100 ms from bus construction, so the cumulative rate can never
-    // exceed 10/s even though the bucket holds up to a one-second burst. The stopwatch
-    // starts at construction so a slow build agent cannot pre-accumulate tokens before
-    // subscribe. The upper bound only catches a limiter that is badly off (one message a
-    // second would take 24 s); a slow CI disk alone has pushed delivery of 25 SQLite rows
-    // close to 10 s, so it cannot be tight.
+    // 25 messages at 10 per second take at least 2.4 s (one token to start, then one every 100 ms).
+    // The limiter starts filling when its bus is built, so the messages are published by an
+    // unlimited bus and the stopwatch starts before the limited one exists: a slow publish
+    // would otherwise let the bucket fill to a full second's burst before delivery begins.
+    // The upper bound only catches a limiter that is badly off (one message a second would
+    // take 24 s); a slow CI disk alone has pushed delivery of 25 SQLite rows close to 10 s,
+    // so it cannot be tight.
     private static async Task AssertRateLimit(BusFactory newBus)
     {
+        await using (var publisher = newBus())
+            await publisher.PublishBatch(Enumerable.Range(0, 25).Select(i => Order($"rate {i}")));
+
         var consumer = new CountingConsumer();
         var stopwatch = Stopwatch.StartNew();
         await using var bus = newBus(o => { o.MessagesPerSecond = 10; o.MaxConcurrency = 2; });
-        await bus.PublishBatch(Enumerable.Range(0, 25).Select(i => Order($"rate {i}")));
-
         bus.Subscribe(consumer);
         await WaitFor(() => consumer.Count >= 25, timeoutMs: 30000);
         stopwatch.Stop();
