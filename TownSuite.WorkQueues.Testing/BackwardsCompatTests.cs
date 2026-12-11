@@ -71,6 +71,34 @@ public class BackwardsCompatTests
         Assert.That(result[0].Id, Is.EqualTo(10));
     }
 
+    // ── Collections below the root ────────────────────────────────────────────
+
+    [Test]
+    public void LegacyFormat_CollectionProperty_Deserializes()
+    {
+        // A collection held in a property is wrapped the same way as a collection root.
+        var json = """{"$type":"TownSuite.WorkQueues.Testing.LegacyBatch, TownSuite.WorkQueues.Testing","Name":"Batch","Orders":{"$type":"System.Collections.Generic.List`1[[TownSuite.WorkQueues.Testing.LegacyOrder, TownSuite.WorkQueues.Testing]], mscorlib","$values":[{"$type":"TownSuite.WorkQueues.Testing.LegacyOrder, TownSuite.WorkQueues.Testing","Id":1,"Name":"First"},{"$type":"TownSuite.WorkQueues.Testing.LegacyOrder, TownSuite.WorkQueues.Testing","Id":2,"Name":"Second"}]},"Tags":{"$type":"System.String[], mscorlib","$values":["a","b"]}}""";
+
+        var result = LegacyJsonDeserializer.Deserialize<LegacyBatch>(json);
+
+        Assert.That(result, Is.Not.Null);
+        Assert.That(result!.Name, Is.EqualTo("Batch"));
+        Assert.That(result.Orders.Select(o => o.Name), Is.EqualTo(new[] { "First", "Second" }));
+        Assert.That(result.Tags, Is.EqualTo(new[] { "a", "b" }));
+    }
+
+    [Test]
+    public void LegacyFormat_CollectionRootHoldingCollectionProperties_Deserializes()
+    {
+        var json = """{"$type":"System.Collections.Generic.List`1[[TownSuite.WorkQueues.Testing.LegacyBatch, TownSuite.WorkQueues.Testing]], mscorlib","$values":[{"$type":"TownSuite.WorkQueues.Testing.LegacyBatch, TownSuite.WorkQueues.Testing","Name":"Nested","Orders":{"$type":"System.Collections.Generic.List`1[[TownSuite.WorkQueues.Testing.LegacyOrder, TownSuite.WorkQueues.Testing]], mscorlib","$values":[{"$type":"TownSuite.WorkQueues.Testing.LegacyOrder, TownSuite.WorkQueues.Testing","Id":5,"Name":"Inner"}]},"Tags":{"$type":"System.String[], mscorlib","$values":[]}}]}""";
+
+        var result = LegacyJsonDeserializer.Deserialize(json, typeof(List<LegacyBatch>)) as List<LegacyBatch>;
+
+        Assert.That(result, Has.Count.EqualTo(1));
+        Assert.That(result![0].Orders.Single().Id, Is.EqualTo(5));
+        Assert.That(result[0].Tags, Is.Empty);
+    }
+
     // ── Modern format still works ─────────────────────────────────────────────
 
     [Test]
@@ -101,6 +129,13 @@ public class LegacyOrder
     public int Id { get; set; }
     public string Name { get; set; } = string.Empty;
     public LegacyAddress? Address { get; set; }
+}
+
+public class LegacyBatch
+{
+    public string Name { get; set; } = string.Empty;
+    public List<LegacyOrder> Orders { get; set; } = new();
+    public string[] Tags { get; set; } = Array.Empty<string>();
 }
 
 public class LegacyAddress

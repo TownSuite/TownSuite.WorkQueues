@@ -299,8 +299,9 @@ public class MessageBusMaintenanceTests
         await using (var bus = Bus(Options()))
         {
             var before = DateTime.UtcNow;
+            var due = DateTimeOffset.UtcNow.AddSeconds(1);
             var id = await bus.Publish(new OrderSubmitted { OrderId = Guid.NewGuid(), ProductName = "utc" },
-                new PublishOptions { DeliverAfter = DateTimeOffset.UtcNow.AddSeconds(1) });
+                new PublishOptions { DeliverAfter = due });
 
             await using var cn = new NpgsqlConnection(cs);
             var created = await cn.QuerySingleAsync<DateTime>("SELECT timecreatedutc FROM public.workqueue WHERE messageid = @id", new { id });
@@ -309,9 +310,16 @@ public class MessageBusMaintenanceTests
 
             var consumer = new CountingConsumer();
             bus.Subscribe(consumer);
-            await Task.Delay(400);
-            Assert.That(consumer.Count, Is.Zero, "Scheduled delivery compares in UTC: not due yet.");
-            await WaitFor(() => consumer.Count == 1, timeoutMs: 5000);
+            await WaitFor(() => consumer.FirstDeliveredAtUtc != null, timeoutMs: 5000);
+
+            // A fixed "not delivered yet at t+400 ms" check is racy on a stalled build machine:
+            // if the test pauses past the 1 s delay, the message is legitimately due by then.
+            // So assert the property under test directly — the first delivery is not before
+            // its due time. Both timestamps come from this host's clock; the 100 ms grace
+            // covers the claim round trip.
+            Assert.That(consumer.FirstDeliveredAtUtc!.Value,
+                Is.GreaterThanOrEqualTo(due.AddMilliseconds(-100).UtcDateTime),
+                "Scheduled delivery compares in UTC: not delivered before its due time.");
             Assert.That(consumer.Count, Is.EqualTo(1));
         }
         await Clear();

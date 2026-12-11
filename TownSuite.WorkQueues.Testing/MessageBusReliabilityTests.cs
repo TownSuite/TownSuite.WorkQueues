@@ -97,29 +97,67 @@ public class MessageBusReliabilityTests
     [Test]
     public async Task Sqlite_ExponentialBackoff_SchedulesGrowingDelays()
     {
+        // Stall-tolerant by construction. The bus stamps a retry as "UtcNow + delay" at some
+        // moment after the consumer throws and before the row is committed. Comparing that
+        // against one test-side clock reading fails whenever either thread pauses (CI saw
+        // both: -36 ms and +1.9 s against an expected 500 ms). Instead, bracket it: the stamp
+        // cannot be earlier than "consumer threw + delay" nor later than "test saw the
+        // commit + delay". A pause only widens the bracket; a wrong delay falls outside it.
+        //
+        // The consumer holds attempt 2 and later until the test lets it go, so each
+        // retrycount state stays put until it has been read: a slow test thread cannot
+        // skip from attempt 1's reschedule straight to attempt 2's.
         await using var db = await SqliteDb.CreateAsync();
         var options = db.Options(maxRetries: 5);
         options.RetryDelay = TimeSpan.FromMilliseconds(500);
         options.RetryBackoffMultiplier = 4.0;
+        var firstDelay  = TimeSpan.FromMilliseconds(500);
+        var secondDelay = TimeSpan.FromSeconds(2); // 4 × 500 ms
+        var grace       = TimeSpan.FromMilliseconds(50); // scheduledfor is stored to the millisecond
 
-        var consumer = new AlwaysThrowingConsumer<OrderSubmitted>();
+        var consumer = new GatedThrowingConsumer();
         await using var bus = new SqliteMessageBus(options, Moq.Mock.Of<ILogger<SqliteMessageBus>>());
         bus.Subscribe(consumer);
-        await bus.Publish(new OrderSubmitted { OrderId = Guid.NewGuid(), ProductName = "backoff" });
+        try
+        {
+            await bus.Publish(new OrderSubmitted { OrderId = Guid.NewGuid(), ProductName = "backoff" });
 
-        await WaitFor(() => consumer.CallCount >= 1);
-        var firstFailure = DateTime.UtcNow;
-        var first = await db.ScheduledForAsync();
+            // Attempt 1 runs ungated and throws.
+            await WaitFor(async () => (await db.RetryStateAsync()).RetryCount == 1, timeoutMs: 15000);
+            var firstSeen = DateTime.UtcNow;
+            var (count1, first) = await db.RetryStateAsync();
+            Assert.That(count1, Is.EqualTo(1), "Attempt 1's failure was never recorded.");
+            var attempt1 = consumer.AttemptStartedAtUtc(1)!.Value;
+            Assert.That(first, Is.Not.Null, "A retry must be scheduled after the first failure.");
+            Assert.That(first!.Value, Is.InRange(attempt1 + firstDelay - grace, firstSeen + firstDelay + grace),
+                "The first retry must be scheduled one RetryDelay after the failure.");
 
-        // Second delivery happens ~500ms later; the next delay is 4 × 500ms = 2s.
-        await WaitFor(() => consumer.CallCount >= 2);
-        var secondFailure = DateTime.UtcNow;
-        await Task.Delay(100);
-        var second = await db.ScheduledForAsync();
+            // Attempt 2 must not start before its scheduled time; it then waits at the gate.
+            await WaitFor(() => consumer.CallCount >= 2, timeoutMs: 15000);
+            Assert.That(consumer.CallCount, Is.EqualTo(2));
+            Assert.That(consumer.AttemptStartedAtUtc(2)!.Value, Is.GreaterThanOrEqualTo(first.Value - grace),
+                "Attempt 2 ran before its scheduled retry time.");
 
-        Assert.That(first!.Value - firstFailure, Is.EqualTo(TimeSpan.FromMilliseconds(500)).Within(TimeSpan.FromMilliseconds(400)));
-        Assert.That(second!.Value - secondFailure, Is.EqualTo(TimeSpan.FromSeconds(2)).Within(TimeSpan.FromMilliseconds(400)));
-        Assert.That(consumer.CallCount, Is.EqualTo(2), "Third attempt must wait for the 2s backoff.");
+            var released2 = DateTime.UtcNow;
+            consumer.ReleaseOne();
+            await WaitFor(async () => (await db.RetryStateAsync()).RetryCount == 2, timeoutMs: 15000);
+            var secondSeen = DateTime.UtcNow;
+            var (count2, second) = await db.RetryStateAsync();
+            Assert.That(count2, Is.EqualTo(2), "Attempt 2's failure was never recorded.");
+            Assert.That(second, Is.Not.Null, "A retry must be scheduled after the second failure.");
+            Assert.That(second!.Value, Is.InRange(released2 + secondDelay - grace, secondSeen + secondDelay + grace),
+                "The second retry must back off to RetryDelay × multiplier.");
+
+            // Attempt 3 must wait out the 2 s backoff.
+            await WaitFor(() => consumer.CallCount >= 3, timeoutMs: 15000);
+            Assert.That(consumer.CallCount, Is.EqualTo(3));
+            Assert.That(consumer.AttemptStartedAtUtc(3)!.Value, Is.GreaterThanOrEqualTo(second.Value - grace),
+                "Attempt 3 must wait for the 2 s backoff.");
+        }
+        finally
+        {
+            consumer.ReleaseAll(); // runs before the bus disposes, so no delivery is left parked
+        }
     }
 
     [Test]
@@ -791,13 +829,15 @@ public class MessageBusReliabilityTests
             MaxRetries        = maxRetries
         };
 
-        public async Task<DateTime?> ScheduledForAsync()
+        /// <summary>The single row's retry count and scheduled time, read together.</summary>
+        public async Task<(int RetryCount, DateTime? ScheduledFor)> RetryStateAsync()
         {
             await using var conn = new SqliteConnection(ConnectionString);
-            var value = await conn.QuerySingleAsync<string?>("SELECT scheduledfor FROM workqueue");
-            return value == null
+            var row = await conn.QuerySingleAsync<(long RetryCount, string? ScheduledFor)>(
+                "SELECT retrycount, scheduledfor FROM workqueue");
+            return ((int)row.RetryCount, row.ScheduledFor == null
                 ? null
-                : DateTime.Parse(value, null, System.Globalization.DateTimeStyles.AdjustToUniversal);
+                : DateTime.Parse(row.ScheduledFor, null, System.Globalization.DateTimeStyles.AdjustToUniversal));
         }
 
         public async Task InsertDeadLetteredAsync(string channel)
@@ -844,11 +884,26 @@ internal class ArgumentThrowingConsumer : IConsumer<OrderSubmitted>
 internal class CountingConsumer : IConsumer<OrderSubmitted>
 {
     private int _count;
+    private long _firstDeliveredTicks;
+
     public int Count => _count;
+
+    /// <summary>
+    /// When this consumer first received a message (host UTC); null until the first delivery.
+    /// </summary>
+    public DateTime? FirstDeliveredAtUtc
+    {
+        get
+        {
+            var ticks = Interlocked.Read(ref _firstDeliveredTicks);
+            return ticks == 0 ? null : new DateTime(ticks, DateTimeKind.Utc);
+        }
+    }
 
     public Task Consume(ConsumeContext<OrderSubmitted> context)
     {
-        Interlocked.Increment(ref _count);
+        if (Interlocked.Increment(ref _count) == 1)
+            Interlocked.Exchange(ref _firstDeliveredTicks, DateTime.UtcNow.Ticks);
         return Task.CompletedTask;
     }
 }
@@ -898,5 +953,34 @@ internal class FlakyFaultConsumer<T>(int failures) : IConsumer<Fault<T>>
             throw new InvalidOperationException("Simulated fault consumer failure");
         Delivered.Add(context.Message);
         return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// Always throws, and records when each attempt started. The first attempt runs straight
+/// through; every later one waits until the test calls <see cref="ReleaseOne"/>, so the
+/// row's state after the previous failure holds still until the test has read it.
+/// </summary>
+internal class GatedThrowingConsumer : IConsumer<OrderSubmitted>
+{
+    private readonly SemaphoreSlim _gate = new(0);
+    private readonly ConcurrentDictionary<int, DateTime> _started = new();
+    private int _callCount;
+
+    public int CallCount => Volatile.Read(ref _callCount);
+
+    public DateTime? AttemptStartedAtUtc(int attempt) => _started.TryGetValue(attempt, out var at) ? at : null;
+
+    public void ReleaseOne() => _gate.Release();
+
+    public void ReleaseAll() => _gate.Release(1000);
+
+    public async Task Consume(ConsumeContext<OrderSubmitted> context)
+    {
+        var attempt = Interlocked.Increment(ref _callCount);
+        _started[attempt] = DateTime.UtcNow;
+        if (attempt > 1)
+            await _gate.WaitAsync();
+        throw new InvalidOperationException("Simulated consumer failure for backoff testing.");
     }
 }
