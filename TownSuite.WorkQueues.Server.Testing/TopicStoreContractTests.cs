@@ -226,7 +226,7 @@ public class PostgresTopicStoreTests : TopicStoreContractTests
     [OneTimeSetUp]
     public async Task StartAsync()
     {
-        _container = new PostgreSqlBuilder().Build();
+        _container = new PostgreSqlBuilder(TestImages.Postgres).Build();
         await _container.StartAsync();
         await using var store = new PostgresTopicStore(new TopicServerOptions { ConnectionString = _container.GetConnectionString(), Schema = "topics" },
             NullLogger<PostgresTopicStore>.Instance);
@@ -262,7 +262,7 @@ public class SqlServerTopicStoreTests : TopicStoreContractTests
     [OneTimeSetUp]
     public async Task StartAsync()
     {
-        _container = new MsSqlBuilder().Build();
+        _container = new MsSqlBuilder(TestImages.MsSql).Build();
         await _container.StartAsync();
         var store = new SqlServerTopicStore(new TopicServerOptions { ConnectionString = _container.GetConnectionString(), Schema = "topics" },
             NullLogger<SqlServerTopicStore>.Instance);
@@ -290,7 +290,7 @@ public class RedisTopicStoreTests : TopicStoreContractTests
     [OneTimeSetUp]
     public async Task StartAsync()
     {
-        _container = new RedisBuilder().Build();
+        _container = new RedisBuilder(TestImages.Redis).Build();
         await _container.StartAsync();
         _redis = await ConnectionMultiplexer.ConnectAsync(_container.GetConnectionString());
     }

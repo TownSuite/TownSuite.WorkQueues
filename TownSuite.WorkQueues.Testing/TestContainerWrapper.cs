@@ -58,7 +58,7 @@ sealed class TestContainerWrapper : IAsyncDisposable
     {
         if (backend == "mssql")
         {
-            var container = new MsSqlBuilder()
+            var container = new MsSqlBuilder(TestImages.MsSql)
                 .Build();
 
             var wrapper = new TestContainerWrapper(
@@ -69,7 +69,7 @@ sealed class TestContainerWrapper : IAsyncDisposable
         }
         else if (backend == "postgres")
         {
-            var container = new PostgreSqlBuilder()
+            var container = new PostgreSqlBuilder(TestImages.Postgres)
                 .Build();
 
             var wrapper = new TestContainerWrapper(

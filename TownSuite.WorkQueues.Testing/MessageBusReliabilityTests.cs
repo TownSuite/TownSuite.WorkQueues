@@ -677,7 +677,7 @@ public class MessageBusReliabilityTests
     [Test]
     public async Task Redis_NonRetryable_ReplaySingle_AndStatistics()
     {
-        await using var container = new RedisBuilder().Build();
+        await using var container = new RedisBuilder(TestImages.Redis).Build();
         await container.StartAsync();
         using var mux = ConnectionMultiplexer.Connect(container.GetConnectionString());
 
@@ -728,7 +728,7 @@ public class MessageBusReliabilityTests
     [Test]
     public async Task Redis_FaultRedeliveryAndListing()
     {
-        await using var container = new RedisBuilder().Build();
+        await using var container = new RedisBuilder(TestImages.Redis).Build();
         await container.StartAsync();
         using var mux = ConnectionMultiplexer.Connect(container.GetConnectionString());
 

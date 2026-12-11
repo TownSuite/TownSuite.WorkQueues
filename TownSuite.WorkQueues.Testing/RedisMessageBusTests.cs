@@ -12,7 +12,7 @@ public class RedisMessageBusTests
     [Test]
     public async Task PublishSubscribe_DeliversAllMessages()
     {
-        await using var container = new RedisBuilder().Build();
+        await using var container = new RedisBuilder(TestImages.Redis).Build();
         await container.StartAsync();
 
         using var mux = ConnectionMultiplexer.Connect(container.GetConnectionString());
@@ -43,7 +43,7 @@ public class RedisMessageBusTests
     [Test]
     public async Task Publish_MultipleConsumers_EachReceivesAllMessages()
     {
-        await using var container = new RedisBuilder().Build();
+        await using var container = new RedisBuilder(TestImages.Redis).Build();
         await container.StartAsync();
 
         using var mux = ConnectionMultiplexer.Connect(container.GetConnectionString());
