@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+        <PackageId>TownSuite.WorkQueues.OpenTelemetry</PackageId>
+        <Description>OpenTelemetry instrumentation for TownSuite.WorkQueues: one call each to subscribe a tracer provider and a meter provider to the message bus and HTTP client spans and metrics.</Description>
+        <PackageTags>workqueue;messagebus;opentelemetry;tracing;metrics;monitoring</PackageTags>
+        <PackageReleaseNotes>Initial release. See CHANGELOG.md in the core package for full notes.</PackageReleaseNotes>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="OpenTelemetry.Api" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\TownSuite.WorkQueues\TownSuite.WorkQueues.csproj" />
+    </ItemGroup>
+
+</Project>
