@@ -107,21 +107,14 @@ internal sealed class FaultRegistry
     }
 
     /// <summary>Builds a listing entry from stored dead-letter fields.</summary>
-    public static DeadLetteredMessage<T> ToDeadLettered<T>(Guid messageId, string payload, DateTimeOffset sentTime,
+    public static DeadLetteredMessage ToDeadLettered(string channel, Guid messageId, string payload, DateTimeOffset sentTime,
         DateTimeOffset failedAt, int attemptCount, string? lastError, bool faultDelivered)
     {
         var error = StoredError.Parse(lastError);
-        T? message = default;
-        try
+        return new DeadLetteredMessage
         {
-            if (LegacyJsonDeserializer.Deserialize(payload, typeof(T)) is T typed) message = typed;
-        }
-        catch (JsonException) { }
-
-        return new DeadLetteredMessage<T>
-        {
+            Channel          = channel,
             MessageId        = messageId,
-            Message          = message,
             Payload          = payload,
             SentTime         = sentTime,
             FailedAt         = failedAt,
@@ -132,6 +125,33 @@ internal sealed class FaultRegistry
             NonRetryable     = error?.NonRetryable ?? false,
             Expired          = error?.Expired ?? false,
             FaultDelivered   = faultDelivered
+        };
+    }
+
+    /// <summary>Adds the deserialised message to a listing entry, when the payload still fits the type.</summary>
+    public static DeadLetteredMessage<T> ToTyped<T>(DeadLetteredMessage dead)
+    {
+        T? message = default;
+        try
+        {
+            if (LegacyJsonDeserializer.Deserialize(dead.Payload, typeof(T)) is T typed) message = typed;
+        }
+        catch (JsonException) { }
+
+        return new DeadLetteredMessage<T>
+        {
+            MessageId        = dead.MessageId,
+            Message          = message,
+            Payload          = dead.Payload,
+            SentTime         = dead.SentTime,
+            FailedAt         = dead.FailedAt,
+            AttemptCount     = dead.AttemptCount,
+            ExceptionType    = dead.ExceptionType,
+            ExceptionMessage = dead.ExceptionMessage,
+            StackTrace       = dead.StackTrace,
+            NonRetryable     = dead.NonRetryable,
+            Expired          = dead.Expired,
+            FaultDelivered   = dead.FaultDelivered
         };
     }
 }

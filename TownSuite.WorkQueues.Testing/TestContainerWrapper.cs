@@ -1,6 +1,7 @@
 using DotNet.Testcontainers.Containers;
 using Microsoft.Data.SqlClient;
 using Npgsql;
+using NUnit.Framework;
 using System.ComponentModel;
 using System.Data.Common;
 using System.Text;
@@ -40,15 +41,24 @@ sealed class TestContainerWrapper : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        // both expose DisposeAsync()
-        await Container.DisposeAsync();
+        // Removing the container is cleanup, not part of the test: an overloaded Docker daemon
+        // has timed out on the delete after the test itself passed. Testcontainers' reaper
+        // removes anything left behind when the test run ends.
+        try
+        {
+            await Container.DisposeAsync();
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
+        {
+            TestContext.Progress.WriteLine($"Could not remove test container {Container.Id}: {ex.Message}");
+        }
     }
 
     public static async Task<TestContainerWrapper> CreateContainerAsync(string backend)
     {
         if (backend == "mssql")
         {
-            var container = new MsSqlBuilder()
+            var container = new MsSqlBuilder(TestImages.MsSql)
                 .Build();
 
             var wrapper = new TestContainerWrapper(
@@ -59,7 +69,7 @@ sealed class TestContainerWrapper : IAsyncDisposable
         }
         else if (backend == "postgres")
         {
-            var container = new PostgreSqlBuilder()
+            var container = new PostgreSqlBuilder(TestImages.Postgres)
                 .Build();
 
             var wrapper = new TestContainerWrapper(

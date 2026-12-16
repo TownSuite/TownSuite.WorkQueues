@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+        <PackageId>TownSuite.WorkQueues.Dashboard</PackageId>
+        <Description>Admin dashboard for TownSuite.WorkQueues message buses, mounted in an ASP.NET Core host: queue counts per tenant and channel, dead-lettered messages with redacted payloads, and audited replay and discard.</Description>
+        <PackageTags>workqueue;messagebus;dashboard;dead-letter;admin;aspnetcore</PackageTags>
+        <PackageReleaseNotes>Initial release. See CHANGELOG.md in the core package for full notes.</PackageReleaseNotes>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\TownSuite.WorkQueues\TownSuite.WorkQueues.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <EmbeddedResource Include="dashboard.html" LogicalName="TownSuite.WorkQueues.Dashboard.dashboard.html" />
+        <InternalsVisibleTo Include="TownSuite.WorkQueues.Dashboard.Testing" />
+    </ItemGroup>
+
+</Project>

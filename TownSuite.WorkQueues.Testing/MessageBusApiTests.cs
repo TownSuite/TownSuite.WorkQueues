@@ -48,7 +48,7 @@ public class MessageBusApiTests
     public async Task Subscribe_SameConsumerTwice_MessageDeliveredOnce()
     {
         // Uses Redis because it spins up quickly and we want to isolate this one behaviour.
-        await using var container = new RedisBuilder().Build();
+        await using var container = new RedisBuilder(TestImages.Redis).Build();
         await container.StartAsync();
 
         using var mux = ConnectionMultiplexer.Connect(container.GetConnectionString());
@@ -149,7 +149,7 @@ public class MessageBusApiTests
     [Test]
     public async Task Publish_WithAlreadyCancelledToken_ThrowsOperationCanceledException()
     {
-        await using var container = new RedisBuilder().Build();
+        await using var container = new RedisBuilder(TestImages.Redis).Build();
         await container.StartAsync();
 
         using var mux = ConnectionMultiplexer.Connect(container.GetConnectionString());

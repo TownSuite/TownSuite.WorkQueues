@@ -6,8 +6,8 @@
   <!-- Shared NuGet package metadata for the packable backend libraries. -->
   <PropertyGroup>
     <AssemblyVersion>26.0.0</AssemblyVersion>
-    <FileVersion>26.1.2</FileVersion>
-    <Version>26.1.2</Version>
+    <FileVersion>26.2.0</FileVersion>
+    <Version>26.2.0</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>
   <!-- On Jenkins, AUTOCONFIGURE_NUGET writes a NuGet config that restores through the local ProGet cache. -->

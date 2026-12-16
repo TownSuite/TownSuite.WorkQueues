@@ -354,7 +354,7 @@ public class SqlServerMessageBus : MessageBusBase
     // ── Dead-letters, statistics and purging ────────────────────────────────
 
     /// <inheritdoc />
-    public override async Task<int> ReplayDeadLettered<T>(CancellationToken cancellationToken = default)
+    public override async Task<int> ReplayDeadLettered(string channel, CancellationToken cancellationToken = default)
     {
         await using var conn = new SqlConnection(_options.ConnectionString);
         await conn.OpenAsync(cancellationToken);
@@ -364,12 +364,12 @@ public class SqlServerMessageBus : MessageBusBase
                 [expiresat] = NULL, [lockeduntil] = NULL, [locktoken] = NULL
             WHERE [channel] = @channel AND [failedat] IS NOT NULL
             """, conn);
-        cmd.Parameters.AddWithValue("@channel", ChannelName<T>());
+        cmd.Parameters.AddWithValue("@channel", channel);
         return await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <inheritdoc />
-    public override async Task<bool> ReplayDeadLettered<T>(Guid messageId, CancellationToken cancellationToken = default)
+    public override async Task<bool> ReplayDeadLettered(string channel, Guid messageId, CancellationToken cancellationToken = default)
     {
         await using var conn = new SqlConnection(_options.ConnectionString);
         await conn.OpenAsync(cancellationToken);
@@ -379,15 +379,14 @@ public class SqlServerMessageBus : MessageBusBase
                 [expiresat] = NULL, [lockeduntil] = NULL, [locktoken] = NULL
             WHERE [channel] = @channel AND [messageid] = @messageid AND [failedat] IS NOT NULL
             """, conn);
-        cmd.Parameters.AddWithValue("@channel", ChannelName<T>());
+        cmd.Parameters.AddWithValue("@channel", channel);
         cmd.Parameters.AddWithValue("@messageid", messageId);
         return await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
     }
 
     /// <inheritdoc />
-    public override async Task<QueueStatistics> GetQueueStatistics<T>(CancellationToken cancellationToken = default)
+    public override async Task<QueueStatistics> GetQueueStatistics(string channel, CancellationToken cancellationToken = default)
     {
-        var channel = ChannelName<T>();
         await using var conn = new SqlConnection(_options.ConnectionString);
         await conn.OpenAsync(cancellationToken);
         await using var cmd = new SqlCommand($"""
@@ -419,7 +418,7 @@ public class SqlServerMessageBus : MessageBusBase
     }
 
     /// <inheritdoc />
-    public override async Task<IReadOnlyList<DeadLetteredMessage<T>>> GetDeadLettered<T>(int skip = 0, int take = 100,
+    public override async Task<IReadOnlyList<DeadLetteredMessage>> GetDeadLettered(string channel, int skip = 0, int take = 100,
         CancellationToken cancellationToken = default)
     {
         await using var conn = new SqlConnection(_options.ConnectionString);
@@ -431,15 +430,36 @@ public class SqlServerMessageBus : MessageBusBase
             ORDER BY [failedat] DESC, [id] DESC
             OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY
             """, conn);
-        cmd.Parameters.AddWithValue("@channel", ChannelName<T>());
+        cmd.Parameters.AddWithValue("@channel", channel);
         cmd.Parameters.AddWithValue("@skip", Math.Max(0, skip));
         cmd.Parameters.AddWithValue("@take", Math.Max(0, take));
+        return await ReadDeadLetteredAsync(cmd, channel, cancellationToken);
+    }
 
-        var result = new List<DeadLetteredMessage<T>>();
+    /// <inheritdoc />
+    public override async Task<DeadLetteredMessage?> FindDeadLettered(string channel, Guid messageId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = new SqlConnection(_options.ConnectionString);
+        await conn.OpenAsync(cancellationToken);
+        await using var cmd = new SqlCommand($"""
+            SELECT TOP (1) [messageid], [payload], [timecreatedutc], [failedat], [retrycount], [lasterror], [faultdispatchedat]
+            FROM {Table}
+            WHERE [channel] = @channel AND [messageid] = @messageid AND [failedat] IS NOT NULL
+            """, conn);
+        cmd.Parameters.AddWithValue("@channel", channel);
+        cmd.Parameters.AddWithValue("@messageid", messageId);
+        return (await ReadDeadLetteredAsync(cmd, channel, cancellationToken)).FirstOrDefault();
+    }
+
+    private static async Task<List<DeadLetteredMessage>> ReadDeadLetteredAsync(SqlCommand cmd, string channel,
+        CancellationToken cancellationToken)
+    {
+        var result = new List<DeadLetteredMessage>();
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            result.Add(FaultRegistry.ToDeadLettered<T>(
+            result.Add(FaultRegistry.ToDeadLettered(channel,
                 reader.GetGuid(0),
                 reader.GetString(1),
                 new DateTimeOffset(reader.GetDateTime(2), TimeSpan.Zero),
@@ -449,6 +469,39 @@ public class SqlServerMessageBus : MessageBusBase
                 !reader.IsDBNull(6)));
         }
         return result;
+    }
+
+    /// <inheritdoc />
+    public override async Task<bool> DiscardDeadLettered(string channel, Guid messageId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = new SqlConnection(_options.ConnectionString);
+        await conn.OpenAsync(cancellationToken);
+        await using var cmd = new SqlCommand($"""
+            DELETE FROM {Table}
+            WHERE [channel] = @channel AND [messageid] = @messageid AND [failedat] IS NOT NULL
+            """, conn);
+        cmd.Parameters.AddWithValue("@channel", channel);
+        cmd.Parameters.AddWithValue("@messageid", messageId);
+        return await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
+    }
+
+    // Both halves are answered from the filtered indexes, so this does not scan processed rows.
+    private protected override async Task<IReadOnlyList<string>> GetStoredChannelsAsync(CancellationToken cancellationToken)
+    {
+        await using var conn = new SqlConnection(_options.ConnectionString);
+        await conn.OpenAsync(cancellationToken);
+        await using var cmd = new SqlCommand($"""
+            SELECT [channel] FROM {Table} WHERE [timeprocessedutc] IS NULL AND [failedat] IS NULL
+            UNION
+            SELECT [channel] FROM {Table} WHERE [failedat] IS NOT NULL
+            """, conn);
+
+        var channels = new List<string>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+            channels.Add(reader.GetString(0));
+        return channels;
     }
 
     /// <inheritdoc />

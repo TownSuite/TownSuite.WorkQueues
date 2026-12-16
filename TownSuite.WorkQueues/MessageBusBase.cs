@@ -15,7 +15,7 @@ namespace TownSuite.WorkQueues;
 /// A transport supplies only the storage operations (insert, claim, complete, fail, release,
 /// fault bookkeeping and queries).
 /// </summary>
-public abstract class MessageBusBase : IMessageBus
+public abstract class MessageBusBase : IMessageBus, IMessageBusAdmin
 {
     private readonly ConcurrentDictionary<string, (Type Type, ConcurrentDictionary<object, Func<object, Guid, DateTimeOffset, Task>> Handlers)> _handlers = new();
     private readonly FaultRegistry _faults = new();
@@ -221,26 +221,88 @@ public abstract class MessageBusBase : IMessageBus
         IReadOnlyList<OutgoingMessage> messages, CancellationToken cancellationToken) =>
         throw new NotSupportedException($"{GetType().Name} does not support transactional publish.");
 
-    // ── Queries and maintenance (transport-specific) ────────────────────────
+    // ── Queries and maintenance ─────────────────────────────────────────────
+    // The typed calls name the channel by message type; the work is done by channel name
+    // (IMessageBusAdmin), which each transport implements.
 
     /// <inheritdoc />
-    public abstract Task<int> ReplayDeadLettered<T>(CancellationToken cancellationToken = default);
+    public Task<int> ReplayDeadLettered<T>(CancellationToken cancellationToken = default) =>
+        ReplayDeadLettered(ChannelName<T>(), cancellationToken);
 
     /// <inheritdoc />
-    public abstract Task<bool> ReplayDeadLettered<T>(Guid messageId, CancellationToken cancellationToken = default);
+    public Task<bool> ReplayDeadLettered<T>(Guid messageId, CancellationToken cancellationToken = default) =>
+        ReplayDeadLettered(ChannelName<T>(), messageId, cancellationToken);
 
     /// <inheritdoc />
-    public abstract Task<QueueStatistics> GetQueueStatistics<T>(CancellationToken cancellationToken = default);
+    public Task<QueueStatistics> GetQueueStatistics<T>(CancellationToken cancellationToken = default) =>
+        GetQueueStatistics(ChannelName<T>(), cancellationToken);
 
     /// <inheritdoc />
-    public abstract Task<IReadOnlyList<DeadLetteredMessage<T>>> GetDeadLettered<T>(int skip = 0, int take = 100,
-        CancellationToken cancellationToken = default);
+    public async Task<IReadOnlyList<DeadLetteredMessage<T>>> GetDeadLettered<T>(int skip = 0, int take = 100,
+        CancellationToken cancellationToken = default) =>
+        (await GetDeadLettered(ChannelName<T>(), skip, take, cancellationToken))
+            .Select(FaultRegistry.ToTyped<T>).ToArray();
 
     /// <inheritdoc />
     public abstract Task<long> PurgeProcessed(DateTimeOffset processedBefore, CancellationToken cancellationToken = default);
 
     /// <inheritdoc />
     public abstract Task<long> PurgeDeadLettered<T>(DateTimeOffset failedBefore, CancellationToken cancellationToken = default);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<string>> GetChannels(CancellationToken cancellationToken = default)
+    {
+        var channels = new SortedSet<string>(await GetStoredChannelsAsync(cancellationToken), StringComparer.Ordinal);
+        channels.UnionWith(SubscribedChannels);
+        channels.UnionWith(_faults.Channels);
+        return channels.ToArray();
+    }
+
+    /// <summary>Channels that have waiting or dead-lettered messages in the store.</summary>
+    private protected abstract Task<IReadOnlyList<string>> GetStoredChannelsAsync(CancellationToken cancellationToken);
+
+    /// <inheritdoc />
+    public abstract Task<QueueStatistics> GetQueueStatistics(string channel, CancellationToken cancellationToken = default);
+
+    /// <inheritdoc />
+    public abstract Task<IReadOnlyList<DeadLetteredMessage>> GetDeadLettered(string channel, int skip = 0, int take = 100,
+        CancellationToken cancellationToken = default);
+
+    /// <inheritdoc />
+    public abstract Task<DeadLetteredMessage?> FindDeadLettered(string channel, Guid messageId,
+        CancellationToken cancellationToken = default);
+
+    /// <inheritdoc />
+    public abstract Task<int> ReplayDeadLettered(string channel, CancellationToken cancellationToken = default);
+
+    /// <inheritdoc />
+    public abstract Task<bool> ReplayDeadLettered(string channel, Guid messageId, CancellationToken cancellationToken = default);
+
+    /// <inheritdoc />
+    public abstract Task<bool> DiscardDeadLettered(string channel, Guid messageId, CancellationToken cancellationToken = default);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Guid>> DiscardExpiredDeadLettered(string channel, CancellationToken cancellationToken = default)
+    {
+        // Collect first, then delete, so deleting does not shift the pages still to be read.
+        const int pageSize = 200;
+        var expired = new List<Guid>();
+        for (int skip = 0; ; skip += pageSize)
+        {
+            var page = await GetDeadLettered(channel, skip, pageSize, cancellationToken);
+            expired.AddRange(page.Where(m => m.Expired && m.MessageId != Guid.Empty).Select(m => m.MessageId));
+            if (page.Count < pageSize) break;
+        }
+
+        var discarded = new List<Guid>();
+        foreach (var messageId in expired)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (await DiscardDeadLettered(channel, messageId, cancellationToken))
+                discarded.Add(messageId);
+        }
+        return discarded;
+    }
 
     // ── Polling ─────────────────────────────────────────────────────────────
 

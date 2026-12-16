@@ -406,9 +406,9 @@ public class RedisMessageBus : MessageBusBase
     // ── Dead-letters ────────────────────────────────────────────────────────
 
     /// <inheritdoc />
-    public override async Task<int> ReplayDeadLettered<T>(CancellationToken cancellationToken = default)
+    public override async Task<int> ReplayDeadLettered(string channel, CancellationToken cancellationToken = default)
     {
-        var streamKey = StreamKey(ChannelName<T>());
+        var streamKey = StreamKey(channel);
         var db = Db;
 
         int replayed = 0;
@@ -435,11 +435,56 @@ public class RedisMessageBus : MessageBusBase
 
     /// <inheritdoc />
     /// <remarks>Scans the dead-letter stream for the entry whose <c>messageid</c> field matches.</remarks>
-    public override async Task<bool> ReplayDeadLettered<T>(Guid messageId, CancellationToken cancellationToken = default)
+    public override async Task<bool> ReplayDeadLettered(string channel, Guid messageId, CancellationToken cancellationToken = default)
     {
-        var streamKey = StreamKey(ChannelName<T>());
+        var streamKey = StreamKey(channel);
         var db = Db;
+        if (await FindDeadEntryAsync(db, streamKey, messageId, cancellationToken) is not { } entry) return false;
+
         var target = messageId.ToString();
+        var tran = db.CreateTransaction();
+        _ = tran.StreamAddAsync(streamKey, ReplayFields(entry));
+        _ = tran.StreamDeleteAsync(DeadKey(streamKey), new[] { entry.Id });
+        _ = tran.SortedSetRemoveAsync(FaultsKey(streamKey), target);
+        _ = tran.HashDeleteAsync(FaultDataKey(streamKey), target);
+        await tran.ExecuteAsync();
+        return true;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Scans the dead-letter stream for the entry whose <c>messageid</c> field matches.</remarks>
+    public override async Task<bool> DiscardDeadLettered(string channel, Guid messageId, CancellationToken cancellationToken = default)
+    {
+        var streamKey = StreamKey(channel);
+        var db = Db;
+        if (await FindDeadEntryAsync(db, streamKey, messageId, cancellationToken) is not { } entry) return false;
+
+        var target = messageId.ToString();
+        var tran = db.CreateTransaction();
+        _ = tran.StreamDeleteAsync(DeadKey(streamKey), new[] { entry.Id });
+        _ = tran.SortedSetRemoveAsync(FaultsKey(streamKey), target);
+        _ = tran.HashDeleteAsync(FaultDataKey(streamKey), target);
+        await tran.ExecuteAsync();
+        return true;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Scans the dead-letter stream for the entry whose <c>messageid</c> field matches.</remarks>
+    public override async Task<DeadLetteredMessage?> FindDeadLettered(string channel, Guid messageId,
+        CancellationToken cancellationToken = default)
+    {
+        var streamKey = StreamKey(channel);
+        var db = Db;
+        return await FindDeadEntryAsync(db, streamKey, messageId, cancellationToken) is { } entry
+            ? await ToDeadLetteredAsync(db, channel, streamKey, entry)
+            : null;
+    }
+
+    private static async Task<StreamEntry?> FindDeadEntryAsync(IDatabase db, string streamKey, Guid messageId,
+        CancellationToken cancellationToken)
+    {
+        // Entries without a message id (published by earlier versions) cannot be addressed.
+        if (messageId == Guid.Empty) return null;
 
         RedisValue? after = null;
         while (true)
@@ -447,26 +492,18 @@ public class RedisMessageBus : MessageBusBase
             cancellationToken.ThrowIfCancellationRequested();
             var entries = await db.StreamRangeAsync(DeadKey(streamKey),
                 after.HasValue ? $"({after.Value}" : "-", "+", count: 100);
-            if (entries == null || entries.Length == 0) return false;
+            if (entries == null || entries.Length == 0) return null;
 
             foreach (var entry in entries)
-            {
-                if (MessageIdOf(entry) is { } id && id.ToString() == target)
-                {
-                    var tran = db.CreateTransaction();
-                    _ = tran.StreamAddAsync(streamKey, ReplayFields(entry));
-                    _ = tran.StreamDeleteAsync(DeadKey(streamKey), new[] { entry.Id });
-                    _ = tran.SortedSetRemoveAsync(FaultsKey(streamKey), target);
-                    _ = tran.HashDeleteAsync(FaultDataKey(streamKey), target);
-                    await tran.ExecuteAsync();
-                    return true;
-                }
-            }
+                if (MessageIdOf(entry) == messageId) return entry;
 
-            if (entries.Length < 100) return false;
+            if (entries.Length < 100) return null;
             after = entries[^1].Id;
         }
     }
+
+    private protected override async Task<IReadOnlyList<string>> GetStoredChannelsAsync(CancellationToken cancellationToken) =>
+        (await Db.SetMembersAsync(ChannelsKey)).Select(c => c.ToString()).ToArray();
 
     // A replayed message starts again: original payload, id, send time and trace, no attempts or expiry.
     private static NameValueEntry[] ReplayFields(StreamEntry entry) =>
@@ -474,34 +511,37 @@ public class RedisMessageBus : MessageBusBase
                                 || v.Name == "tracecontext").ToArray();
 
     /// <inheritdoc />
-    public override async Task<IReadOnlyList<DeadLetteredMessage<T>>> GetDeadLettered<T>(int skip = 0, int take = 100,
+    public override async Task<IReadOnlyList<DeadLetteredMessage>> GetDeadLettered(string channel, int skip = 0, int take = 100,
         CancellationToken cancellationToken = default)
     {
-        var streamKey = StreamKey(ChannelName<T>());
+        var streamKey = StreamKey(channel);
         var db = Db;
         skip = Math.Max(0, skip);
         take = Math.Max(0, take);
-        if (take == 0) return Array.Empty<DeadLetteredMessage<T>>();
+        if (take == 0) return Array.Empty<DeadLetteredMessage>();
 
         var entries = await db.StreamRangeAsync(DeadKey(streamKey), "-", "+",
             count: skip + take, messageOrder: Order.Descending);
 
-        var result = new List<DeadLetteredMessage<T>>();
+        var result = new List<DeadLetteredMessage>();
         foreach (var entry in entries.Skip(skip))
-        {
-            var deadAt = TimestampOf(entry.Id) ?? DateTimeOffset.UtcNow;
-            var pendingFault = await db.SortedSetScoreAsync(FaultsKey(streamKey), FaultKeyOf(entry));
-
-            result.Add(FaultRegistry.ToDeadLettered<T>(
-                MessageIdOf(entry) ?? Guid.Empty,
-                FieldOf(entry, "payload") ?? string.Empty,
-                LongField(entry, "sentat") is { } sent ? DateTimeOffset.FromUnixTimeMilliseconds(sent) : deadAt,
-                LongField(entry, "failedat") is { } failed ? DateTimeOffset.FromUnixTimeMilliseconds(failed) : deadAt,
-                (int)(LongField(entry, "attempts") ?? 0),
-                FieldOf(entry, "lasterror"),
-                faultDelivered: pendingFault == null));
-        }
+            result.Add(await ToDeadLetteredAsync(db, channel, streamKey, entry));
         return result;
+    }
+
+    private static async Task<DeadLetteredMessage> ToDeadLetteredAsync(IDatabase db, string channel, string streamKey, StreamEntry entry)
+    {
+        var deadAt = TimestampOf(entry.Id) ?? DateTimeOffset.UtcNow;
+        var pendingFault = await db.SortedSetScoreAsync(FaultsKey(streamKey), FaultKeyOf(entry));
+
+        return FaultRegistry.ToDeadLettered(channel,
+            MessageIdOf(entry) ?? Guid.Empty,
+            FieldOf(entry, "payload") ?? string.Empty,
+            LongField(entry, "sentat") is { } sent ? DateTimeOffset.FromUnixTimeMilliseconds(sent) : deadAt,
+            LongField(entry, "failedat") is { } failed ? DateTimeOffset.FromUnixTimeMilliseconds(failed) : deadAt,
+            (int)(LongField(entry, "attempts") ?? 0),
+            FieldOf(entry, "lasterror"),
+            faultDelivered: pendingFault == null);
     }
 
     // ── Statistics ──────────────────────────────────────────────────────────
@@ -512,9 +552,8 @@ public class RedisMessageBus : MessageBusBase
     /// delivered), its pending entry list (delivered but not acknowledged) and the scheduled set.
     /// Lag requires Redis 7.0+; on older servers it is not counted.
     /// </remarks>
-    public override async Task<QueueStatistics> GetQueueStatistics<T>(CancellationToken cancellationToken = default)
+    public override async Task<QueueStatistics> GetQueueStatistics(string channel, CancellationToken cancellationToken = default)
     {
-        var channel = ChannelName<T>();
         var streamKey = StreamKey(channel);
         var db = Db;
         await EnsureConsumerGroupAsync(db, channel, streamKey);

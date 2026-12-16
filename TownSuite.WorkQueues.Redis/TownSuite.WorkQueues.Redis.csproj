@@ -5,7 +5,7 @@
         <PackageId>TownSuite.WorkQueues.Redis</PackageId>
         <Description>Redis Streams backend for TownSuite.WorkQueues. Provides RedisMessageBus with consumer groups, at-least-once delivery, automatic retry, dead-lettering, and XAUTOCLAIM-based reclaim. No SQL schema required.</Description>
         <PackageTags>workqueue;messagebus;redis;redis-streams;background-jobs;queue</PackageTags>
-        <PackageReleaseNotes>v26.1.0 — version aligned with TownSuite.WorkQueues 26.1.0 (message bus reliability features and schema changes). See CHANGELOG.md in the core package for full notes.</PackageReleaseNotes>
+        <PackageReleaseNotes>v26.2.0 — version aligned with TownSuite.WorkQueues 26.2.0 (administration by channel name, delivery controls; schema adds priority and tracecontext columns). See CHANGELOG.md in the core package for full notes.</PackageReleaseNotes>
     </PropertyGroup>
 
     <ItemGroup>

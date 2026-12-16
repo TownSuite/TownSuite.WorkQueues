@@ -31,8 +31,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# CPU is the limit being measured: the containers below ask for 2 + 2 + 4 CPUs.
+# CPU is the limit being measured: the containers below ask for 2 + 2 + 4 CPUs. Docker refuses a
+# --cpus above what it has, so each limit is capped at that. With fewer than 8 CPUs the numbers are not
+# comparable to baseline.json: the scenarios still run, but only missing, duplicate and error counts
+# can fail the build.
 echo "Agent: $(nproc 2>/dev/null || sysctl -n hw.ncpu) CPUs; Docker: $(docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} bytes')"
+DOCKER_CPUS=$(docker info --format '{{.NCPU}}')
+cpus() { if [ "$1" -gt "$DOCKER_CPUS" ]; then echo "$DOCKER_CPUS"; else echo "$1"; fi; }
+CHECK_ARGS=()
+if [ "$DOCKER_CPUS" -lt 8 ]; then
+    echo "WARNING: Docker has $DOCKER_CPUS CPUs, the baseline needs 8; throughput and latency are reported, not enforced."
+    CHECK_ARGS=(--correctness-only)
+fi
 echo "Building the server image and the load test"
 docker build -q -f TownSuite.WorkQueues.Server/Dockerfile -t "$IMAGE" . >/dev/null
 rm -rf "$REPORT_DIR/app" "$REPORT_DIR/report.json"
@@ -42,8 +52,8 @@ dotnet publish TownSuite.WorkQueues.Server.LoadTest/TownSuite.WorkQueues.Server.
 
 echo "Starting Valkey and the server"
 docker network create "$NETWORK" >/dev/null
-docker run -d --name "$VALKEY" --network "$NETWORK" --cpus=2 --memory=1g valkey/valkey:8.1 >/dev/null
-docker run -d --name "$SERVER" --network "$NETWORK" --cpus=2 --memory=1g \
+docker run -d --name "$VALKEY" --network "$NETWORK" --cpus="$(cpus 2)" --memory=1g valkey/valkey:8.1 >/dev/null
+docker run -d --name "$SERVER" --network "$NETWORK" --cpus="$(cpus 2)" --memory=1g \
     -e WorkQueuesServer__Backend=redis \
     -e WorkQueuesServer__ConnectionString="$VALKEY:6379" \
     -e WorkQueuesServer__RequireHttps=false \
@@ -56,7 +66,7 @@ docker run -d --name "$SERVER" --network "$NETWORK" --cpus=2 --memory=1g \
 
 echo "Running the load test"
 set +e
-docker run --rm --network "$NETWORK" --cpus=4 \
+docker run --rm --network "$NETWORK" --cpus="$(cpus 4)" \
     -e LOADTEST_SIGNING_KEY="$SIGNING_KEY" \
     -e DOTNET_DbgEnableMiniDump=0 \
     -v "$REPORT_DIR/app:/work/app:ro" \
@@ -65,7 +75,7 @@ docker run --rm --network "$NETWORK" --cpus=4 \
     dotnet /work/app/TownSuite.WorkQueues.Server.LoadTest.dll \
         --url "http://$SERVER:8080/" \
         --baseline /work/app/baseline.json \
-        --report /work/out/report.json "$@"
+        --report /work/out/report.json ${CHECK_ARGS[@]+"${CHECK_ARGS[@]}"} "$@"
 STATUS=$?
 set -e
 if [ -f "$RUN_DIR/report.json" ]; then cp "$RUN_DIR/report.json" "$REPORT_DIR/report.json"; fi

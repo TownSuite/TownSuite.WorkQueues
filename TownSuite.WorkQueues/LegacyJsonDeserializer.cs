@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 [assembly: InternalsVisibleTo("TownSuite.WorkQueues.Postgres")]
 [assembly: InternalsVisibleTo("TownSuite.WorkQueues.Redis")]
@@ -14,10 +15,11 @@ namespace TownSuite.WorkQueues;
 /// or the legacy Newtonsoft.Json TypeNameHandling.All format used in v1.x.
 ///
 /// For most payloads (POCOs, nested objects) System.Text.Json handles the old format
-/// automatically by ignoring the "$type" property. The one exception is collection
-/// root types: Newtonsoft serialised them as {"$type":"...","$values":[...]} rather
-/// than a plain JSON array. This helper detects that wrapper and extracts the array
-/// before deserialising so existing queued messages are not lost on upgrade.
+/// automatically by ignoring the "$type" property. The one exception is collections:
+/// Newtonsoft serialised them as {"$type":"...","$values":[...]} rather than a plain
+/// JSON array, at the root and in any property that holds a collection. This helper
+/// detects that wrapper at any depth and replaces it with the array before deserialising,
+/// so existing queued messages are not lost on upgrade.
 /// </summary>
 internal static class LegacyJsonDeserializer
 {
@@ -47,9 +49,39 @@ internal static class LegacyJsonDeserializer
 
     private static object? ExtractValues(string json, Type type)
     {
-        using var doc = JsonDocument.Parse(json);
-        if (doc.RootElement.TryGetProperty("$values", out var values))
-            return JsonSerializer.Deserialize(values.GetRawText(), type);
-        return null;
+        var unwrapped = Unwrap(JsonNode.Parse(json));
+        return unwrapped == null ? null : JsonSerializer.Deserialize(unwrapped.ToJsonString(), type);
+    }
+
+    // Replaces every {"$type":…,"$values":[…]} wrapper with its array, at any depth.
+    private static JsonNode? Unwrap(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject obj when obj.TryGetPropertyValue("$values", out var values) && values is JsonArray wrapped:
+                obj.Remove("$values");
+                return Unwrap(wrapped);
+
+            case JsonObject obj:
+                foreach (var name in obj.Select(p => p.Key).ToArray())
+                {
+                    var child = obj[name];
+                    var unwrapped = Unwrap(child);
+                    if (!ReferenceEquals(child, unwrapped)) obj[name] = unwrapped;
+                }
+                return obj;
+
+            case JsonArray array:
+                for (int i = 0; i < array.Count; i++)
+                {
+                    var child = array[i];
+                    var unwrapped = Unwrap(child);
+                    if (!ReferenceEquals(child, unwrapped)) array[i] = unwrapped;
+                }
+                return array;
+
+            default:
+                return node;
+        }
     }
 }

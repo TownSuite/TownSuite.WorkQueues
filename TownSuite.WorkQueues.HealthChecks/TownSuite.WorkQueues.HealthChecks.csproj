@@ -5,7 +5,7 @@
         <PackageId>TownSuite.WorkQueues.HealthChecks</PackageId>
         <Description>ASP.NET Core / Microsoft.Extensions health checks for TownSuite.WorkQueues message buses: polling-loop liveness plus per-queue thresholds for backlog age, dead-letters and undelivered faults.</Description>
         <PackageTags>workqueue;messagebus;healthchecks;health;monitoring</PackageTags>
-        <PackageReleaseNotes>v26.1.0 — initial release. See CHANGELOG.md in the core package for full notes.</PackageReleaseNotes>
+        <PackageReleaseNotes>v26.2.0 — version aligned with TownSuite.WorkQueues 26.2.0. See CHANGELOG.md in the core package for full notes.</PackageReleaseNotes>
     </PropertyGroup>
 
     <ItemGroup>

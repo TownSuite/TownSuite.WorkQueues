@@ -5,6 +5,10 @@
         <NoWarn>$(NoWarn);TSWQ001</NoWarn>
         <!-- The libraries ship for both; test both. -->
         <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+        <!-- NUnit 4.6 adds Func<Task> overloads of Assert.ThrowsAsync and ranks them with
+             [OverloadResolutionPriority]. Only C# 13+ honours that; net8.0 defaults to C# 12,
+             where every ThrowsAsync lambda is ambiguous. Test code only, so use the latest. -->
+        <LangVersion>latest</LangVersion>
 
         <IsPackable>false</IsPackable>
     </PropertyGroup>
