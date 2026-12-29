@@ -109,8 +109,21 @@ pipeline {
                 }
                 stage('NuGet Pack') {
                     steps {
+                        // The publish job names the release and the tag from this file, so write it from
+                        // the version and the commit that were just built, not from a copy in the repository.
                         sh '''
                         mkdir -p build
+                        VERSION=$(grep -m1 "<Version>" Directory.Build.props | sed 's/[^0-9.]*//g')
+                        if [ -z "$VERSION" ]; then
+                            echo "Could not read Version from Directory.Build.props"
+                            exit 1
+                        fi
+                        echo "VERSION=$VERSION" > build/parameterproperties.txt
+                        echo "GITHASH=$(git rev-parse --short HEAD)" >> build/parameterproperties.txt
+                        echo "GITHASH_FULL=$(git rev-parse HEAD)" >> build/parameterproperties.txt
+                        cat build/parameterproperties.txt
+                        '''
+                        sh '''
                         dotnet pack TownSuite.WorkQueues/TownSuite.WorkQueues.csproj \
                             --configuration Release --no-build --output build
                         dotnet pack TownSuite.WorkQueues.Postgres/TownSuite.WorkQueues.Postgres.csproj \
