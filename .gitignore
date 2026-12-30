@@ -487,3 +487,6 @@ FodyWeavers.xsd
 # Load test reports and OCI images written by run_loadtest.sh and buildrelease_dockerimages.sh
 build/loadtest/
 build/oci/
+# Written by the Jenkins build from Directory.Build.props, so it always matches the packages
+# built beside it. Never commit it: a committed copy goes stale when the version is changed by hand.
+build/parameterproperties.txt
